@@ -1,0 +1,55 @@
+name: CSV and PDF helper verification
+on:
+  push:
+    branches: ['feature/pdf-helper', 'feature/csv-helper']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.4']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: iconv, zlib, pdo_sqlite
+          coverage: none
+      - name: Check PHP syntax and hub
+        run: |
+          set -euo pipefail
+          php -l CsvHelper/CsvHelper.php
+          php -l CsvHelper/CsvHelperTest.php
+          php -l examples/csv-demo/public/index.php
+          php HelperHubTest.php
+      - name: Test CSV
+        run: php CsvHelper/CsvHelperTest.php
+      - name: Test PDF
+        if: github.ref == 'refs/heads/feature/pdf-helper'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y poppler-utils
+          php -l PdfHelper/PdfHelper.php
+          php -l PdfHelper/PdfHelperTest.php
+          php -l examples/pdf-demo/public/index.php
+          mkdir -p "$RUNNER_TEMP/pdf-test"
+          php PdfHelper/PdfHelperTest.php "$RUNNER_TEMP/pdf-test/report.pdf"
+          pdfinfo "$RUNNER_TEMP/pdf-test/report.pdf"
+          pdftotext -layout "$RUNNER_TEMP/pdf-test/report.pdf" "$RUNNER_TEMP/pdf-test/report.txt"
+          pages=$(pdfinfo "$RUNNER_TEMP/pdf-test/report.pdf" | awk '/^Pages:/ {print $2}')
+          test "$pages" -gt 1
+          test "$(grep -c 'Nama Nasabah' "$RUNNER_TEMP/pdf-test/report.txt")" -eq "$pages"
+          grep -q 'Nasabah 100' "$RUNNER_TEMP/pdf-test/report.txt"
+          grep -q 'Café' "$RUNNER_TEMP/pdf-test/report.txt"
+          pdftoppm -f 1 -l 1 -r 120 -png "$RUNNER_TEMP/pdf-test/report.pdf" "$RUNNER_TEMP/pdf-test/page"
+          pdftoppm -f "$pages" -l "$pages" -r 120 -png "$RUNNER_TEMP/pdf-test/report.pdf" "$RUNNER_TEMP/pdf-test/page"
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/feature/pdf-helper'
+        with:
+          name: pdf-test-php-${{ matrix.php }}
+          path: ${{ runner.temp }}/pdf-test/
