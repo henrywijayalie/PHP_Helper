@@ -16,4 +16,4 @@ $permissions=[['value'=>'READ','label'=>'Read'],['value'=>'WRITE','label'=>'Writ
 <?= ComponentHelper::checkboxGroup('permissions','Hak akses',$permissions,['READ'],required:true) ?>
 </div><div class="actions"><button type="submit">Get Data</button><button type="button" id="fill">Set Data</button><button type="button" id="replace">Ganti opsi cabang</button><button type="reset">Reset</button></div></form>
 <h2>JSON output</h2><pre id="output" aria-live="polite"></pre></main>
-<script src="assets/jquery.min.js"></script><script src="assets/component-helper.js"></script><script src="assets/demo.js"></script></body></html>
+<script src="https://code.jquery.com/jquery-4.1.0.min.js" integrity="sha256-hjRvPkFLO1JGZFMXGrzdpG6TlsHDyjp4PQeqLWRcMzk=" crossorigin="anonymous"></script><script src="assets/component-helper.js"></script><script src="assets/demo.js"></script></body></html>
