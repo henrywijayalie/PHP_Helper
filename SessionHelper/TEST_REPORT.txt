@@ -1,0 +1,8 @@
+# SessionHelper V1 test report
+
+Local Linux PHP 8.4.24 CLI, native files session storage, PHP built-in HTTP server, Python 3 stdlib.
+
+- CLI: 46 PASS, 0 FAIL.
+- HTTP: 11 PASS, 0 FAIL (rerun confirmed).
+
+Includes default/custom redirects, API 401, strict mode, cookie attributes, expiry, ID rotation, logout, replay of old IDs, and session metadata validation. Real TLS, Windows, PHP 8.2/8.3/8.5, web SAPI and distributed/custom session handlers: NOT TESTED. This is not a production authentication certification.
