@@ -1,6 +1,6 @@
 # Mini Project — Login & Master User (MySQL)
 
-Contoh aplikasi PHP native yang menggunakan kedelapan helper melalui satu entry point. Database **MySQL 8.x**, PDO dengan driver pdo_mysql, InnoDB, PHP 8.2+. Tidak ada SQLite, Composer, framework, atau password bawaan.
+Contoh aplikasi PHP native yang menggunakan kesembilan helper melalui satu entry point. Database **MySQL 8.x**, PDO dengan driver pdo_mysql, InnoDB, PHP 8.2+. Tidak ada SQLite, Composer, framework, atau password bawaan.
 
 ## Menu
 
@@ -60,6 +60,8 @@ SESSION_SECURE=true
 SESSION_SAMESITE=Lax
 SESSION_NAME=PHHELPERDEMO
 APP_LOG_ROOT=""
+LICENSE_PATH=license.lic
+LICENSE_SERVER_URL=https://license.example.com/validate.php
 ```
 
 Token harus rahasia, unik dan acak (gunakan password manager, jangan gunakan contoh literal); hanya dipakai sekali untuk setup. Kosongkan setelah berhasil. EnvHelper membaca .env langsung, tanpa getenv/putenv. Jangan commit atau taruh di direktori yang bisa diakses HTTP.
@@ -76,6 +78,10 @@ Setelah berhasil, browser diarahkan ke login. Buka login.php, masuk dengan akun 
 
 Jika tersedia, developer dapat menjalankan PHP built-in server dari root repository: php -S 127.0.0.1:8080 -t examples/login-crud/public. CLI create-admin.php dan wrapper create-admin.py tetap tersedia sebagai alternatif installer pertama, memakai lock database yang sama. Semua perintah ini opsional, bukan persyaratan instalasi atau runtime.
 
+## License validation
+
+LicenseHelper V3 memeriksa lisensi online sekali setelah username/password valid. Letakkan license.lic di samping .env dan isi LICENSE_SERVER_URL HTTPS milik vendor. Generator berada di examples/license-server dan tidak boleh ikut deployment customer. Login/logout tetap dapat digunakan bila lisensi hilang, expired, belum aktif, revoked, tidak terdaftar, atau server gagal. Dashboard, Master User, dan POST CRUD ditolak server-side dengan HTTP 403 sebelum bisnis dijalankan; menu tidak dirender. Session menyimpan hasil, dan expiry diperiksa lokal tanpa request baru. Setelah renewal atau recovery server, logout dan login ulang. Revocation atau penggantian file baru diketahui pada login berikutnya. Format offline lama harus diterbitkan ulang. [Dokumentasi](../../docs/LicenseHelper.md).
+
 ## Pengujian developer (opsional)
 
 ```powershell
@@ -84,11 +90,12 @@ php -l examples/login-crud/create-admin.php
 php -l examples/login-crud/public/login.php
 php -l examples/login-crud/public/index.php
 php EnvHelper/EnvHelperTest.php
+php LicenseHelper/LicenseHelperTest.php
 php SessionHelper/SessionHelperTest.php
 python SessionHelper/SessionHelperHttpTest.py
 ```
 
-End-to-end (khusus database fixture, server lokal root URL sudah berjalan, admin aktif):
+End-to-end (khusus database fixture, server lokal root URL sudah berjalan, admin aktif, dan license.lic terdaftar serta valid pada server HTTPS vendor):
 
 ```powershell
 python examples/login-crud/HttpTest.py
