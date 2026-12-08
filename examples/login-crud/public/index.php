@@ -5,14 +5,17 @@ startWeb();
 $actor = currentUser();
 $actorId = (int)$actor['id'];
 $method = $_SERVER['REQUEST_METHOD'];
+// Logout is the only authenticated action permitted without a valid license.
+if ($method === 'POST' && post('action') === 'logout') {
+    verifyCsrf();
+    SessionHelper::destroy();
+    redirect('/login.php');
+}
+requireAppLicense();
 $error = [];
 if ($method === 'POST') {
     verifyCsrf();
     $action = post('action');
-    if ($action === 'logout') {
-        SessionHelper::destroy();
-        redirect('/login.php');
-    }
     requireAdmin($actor);
     if (!in_array($action, ['create','update','delete'], true)) {
         failRequest(400, 'Unknown action.');
