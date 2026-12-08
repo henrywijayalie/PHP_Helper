@@ -1,5 +1,7 @@
 # PHP Helper
 
+**Integrated release candidate 1.0.0-rc.1** — [release notes, installation and package details](RELEASE.md). Full source is for maintainers; deploy the customer runtime package rather than the vendor license generator to customer servers. Production banking approval and full deployment integration tests remain pending.
+
 Koleksi helper modular PHP native, minimum PHP 8.2. Tanpa Composer, framework, ORM, atau dependency pihak ketiga. QueryHelper memerlukan PDO dan driver database yang dipilih aplikasi saat koneksi digunakan.
 
 ## Instalasi dan penggunaan
