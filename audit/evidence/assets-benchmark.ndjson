@@ -1,0 +1,5 @@
+{"kind":"csv","size":100000,"samplesMs":[651.6209,631.3535,642.8935],"medianMs":642.8935,"p95Ms":null,"peakPhpBytes":11728,"verification":{"rows":100000,"amount":250000,"bytes":988909,"lastWriteMs":421.6378,"lastReadMs":221.252}}
+{"kind":"csv","size":1000000,"samplesMs":[6407.9406,6502.2702,7021.6235],"medianMs":6502.2702,"p95Ms":null,"peakPhpBytes":11728,"verification":{"rows":1000000,"amount":2500000,"bytes":10888910,"lastWriteMs":4492.674,"lastReadMs":2528.945}}
+{"kind":"pdf","size":100,"samplesMs":[128.1676,13.947,16.1955],"medianMs":16.1955,"p95Ms":null,"peakPhpBytes":526560,"verification":{"bytes":8626}}
+{"kind":"pdf","size":1000,"samplesMs":[65.3587,64.2086,99.5335],"medianMs":65.3587,"p95Ms":null,"peakPhpBytes":1193968,"verification":{"bytes":70643}}
+{"kind":"pdf","size":10000,"samplesMs":[670.93,638.5868,618.4695],"medianMs":638.5868,"p95Ms":null,"peakPhpBytes":7970832,"verification":{"bytes":695179}}
