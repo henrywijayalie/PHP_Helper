@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__) . '/bootstrap.php';
+require_once __DIR__ . '/_bootstrap.php';
 
 if (!startWeb()) { redirect('/login.php'); }
 if (SessionHelper::isAuthenticated()) { redirect('/index.php'); }
@@ -36,7 +36,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 pageStart('Login');
 if ($error !== '') { echo '<p class="error">' . h($error) . '</p>'; }
 ?>
-<form class="panel login" method="post" action="/login.php">
+<form class="panel login" method="post" action="<?= h(appUrl('/login.php')) ?>">
     <input type="hidden" name="csrf" value="<?= h(csrf()) ?>">
     <label>Username <input name="username" value="<?= h($username) ?>" maxlength="50" autocomplete="username" required></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
