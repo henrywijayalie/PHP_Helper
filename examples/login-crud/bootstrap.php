@@ -5,8 +5,14 @@ require_once dirname(__DIR__, 2) . '/helper.php';
 
 // Explicit demo configuration; never expose PHP errors to the browser.
 ini_set('display_errors', '0');
-set_exception_handler(static function (Throwable $e): void {
-    error_log('Login CRUD sample: ' . $e::class);
+$logRoot = getenv('APP_LOG_ROOT');
+$logger = $logRoot !== false && $logRoot !== ''
+    ? LogHelper::register(__DIR__, $logRoot, redact: static fn (string $message): string => 'Runtime message omitted.')
+    : null;
+set_exception_handler(static function (Throwable $e) use ($logger): void {
+    if ($logger === null || !$logger->exception($e)) {
+        error_log('Login CRUD sample: ' . $e::class);
+    }
     if (PHP_SAPI === 'cli') {
         fwrite(STDERR, "Operation failed. Check configuration and server logs.\n");
         exit(1);
