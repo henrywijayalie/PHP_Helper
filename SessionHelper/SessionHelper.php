@@ -7,6 +7,8 @@ final class SessionHelper
 {
     private const META = '__php_helper_session';
     private static ?string $managedId = null;
+    private static string $loginRedirect = '/login.php';
+    private static string $loginKey = 'user_id';
 
     /** Returns false when an expired or incompatible session was destroyed. */
     public static function start(
@@ -16,6 +18,8 @@ final class SessionHelper
         string $sameSite = 'Lax',
         string $name = 'PHPHELPERSESSID',
         string $cookiePath = '/',
+        string $loginRedirect = '/login.php',
+        string $loginKey = 'user_id',
     ): bool {
         if ($idleTimeout < 1 || $absoluteTimeout < $idleTimeout
             || !in_array($sameSite, ['Lax', 'Strict', 'None'], true)
@@ -27,6 +31,10 @@ final class SessionHelper
         if (session_status() !== PHP_SESSION_NONE || headers_sent()) {
             throw new LogicException('Start before output, with sessions enabled and no active session.');
         }
+        self::validateRedirect($loginRedirect);
+        self::key($loginKey);
+        self::$loginRedirect = $loginRedirect;
+        self::$loginKey = $loginKey;
         self::$managedId = null;
         if (session_name($name) === false || !session_start([
             'use_cookies' => 1,
@@ -102,6 +110,66 @@ final class SessionHelper
     {
         self::active(); self::key($key);
         unset($_SESSION[$key]);
+    }
+
+    /** Only root-relative local paths; no external URLs, queries, or header characters. */
+    private static function validateRedirect(string $path): void
+    {
+        if (!preg_match('~\A/(?!/)[A-Za-z0-9_./-]*\z~', $path)
+            || str_contains($path, '//') || preg_match('~(?:^|/)\.{1,2}(?:/|$)~', $path)) {
+            throw new InvalidArgumentException('Login redirect must be a local absolute path.');
+        }
+    }
+
+    /** A login identity must be a positive integer or a nonblank, nonzero string. */
+    public static function isAuthenticated(?string $key = null): bool
+    {
+        $key ??= self::$loginKey;
+        self::key($key);
+        if (!self::isActive()) {
+            return false;
+        }
+        $value = $_SESSION[$key] ?? null;
+        return (is_int($value) && $value > 0)
+            || (is_string($value) && trim($value) !== '' && trim($value) !== '0');
+    }
+
+    /** Browser guard: returns for authenticated requests, otherwise redirects and exits. */
+    public static function requireLogin(?string $redirect = null, ?string $key = null): void
+    {
+        $redirect ??= self::$loginRedirect;
+        self::validateRedirect($redirect);
+        if (self::isAuthenticated($key)) {
+            return;
+        }
+        if (headers_sent()) {
+            throw new LogicException('Require login before output.');
+        }
+        if (self::isActive()) {
+            self::close();
+        }
+        header('Cache-Control: no-store');
+        header('Location: ' . $redirect, true, 303);
+        exit;
+    }
+
+    /** API guard: returns for authenticated requests, otherwise sends JSON 401 and exits. */
+    public static function requireLoginApi(?string $key = null): void
+    {
+        if (self::isAuthenticated($key)) {
+            return;
+        }
+        if (headers_sent()) {
+            throw new LogicException('Require login before output.');
+        }
+        if (self::isActive()) {
+            self::close();
+        }
+        http_response_code(401);
+        header('Cache-Control: no-store');
+        header('Content-Type: application/json; charset=utf-8');
+        echo '{"error":"unauthenticated"}';
+        exit;
     }
 
     /** Remove application data without resetting the lifetime or changing the ID. */
