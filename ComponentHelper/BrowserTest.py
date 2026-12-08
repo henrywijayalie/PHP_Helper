@@ -1,11 +1,21 @@
-"""Optional developer test: requires Python Playwright, Chromium and local jQuery asset."""
+"""Optional developer test: requires Python Playwright, Chromium and internet access to the official jQuery CDN."""
 from pathlib import Path
-import subprocess, re
+import subprocess, re, hashlib, base64
+from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parent.parent
 source=root/'examples/component-demo/public'
 html=subprocess.check_output(['php',str(source/'index.php')],text=True)
-html=re.sub(r'<script src="[^"]+"></script>', '',html)
+cdn=re.search(r'<script src="(https://code\.jquery\.com/jquery-4\.1\.0\.min\.js)" integrity="(sha256-[A-Za-z0-9+/=]+)" crossorigin="anonymous"></script>', html)
+if not cdn:
+    raise RuntimeError('Pinned CDN script tag missing from demo')
+with urlopen(cdn.group(1), timeout=15) as response:
+    if response.geturl() != cdn.group(1):
+        raise RuntimeError('Unexpected CDN redirect')
+    jquery=response.read(1024*1024+1)
+if len(jquery)>1024*1024 or 'sha256-'+base64.b64encode(hashlib.sha256(jquery).digest()).decode('ascii') != cdn.group(2):
+    raise RuntimeError('jQuery CDN integrity mismatch')
+html=re.sub(r'<script\b[^>]*></script>', '',html)
 html=re.sub(r'<link rel="stylesheet" href="[^"]+">','',html)
 count=0
 def check(ok,name):
@@ -17,7 +27,10 @@ try:
         browser=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
         page=browser.new_page(); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.set_content(html)
-        for name in ['jquery.min.js','component-helper.js','demo.js']:
+        page.add_script_tag(content=jquery.decode('utf-8'))
+        check(page.evaluate('jQuery.fn.jquery')=='4.1.0','pinned jQuery version')
+        check(page.evaluate('typeof jQuery.ajax === "function"'),'full build AJAX available')
+        for name in ['component-helper.js','demo.js']:
             page.add_script_tag(content=(source/'assets'/name).read_text())
         for name in ['component-helper.css','demo.css']:
             page.add_style_tag(content=(source/'assets'/name).read_text())
