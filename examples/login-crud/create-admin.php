@@ -10,8 +10,5 @@ if ($input === false) { fwrite(STDERR, "\nPassword required.\n"); exit(2); }
 $password = rtrim($input, "\r\n");
 $errors = validateUser($username, $fullName, 'ADMIN', '1', $password, true);
 if ($errors !== []) { fwrite(STDERR, implode("\n", $errors) . "\n"); exit(2); }
-db_insert(db(), 'users', [
-    'username'=>$username,'full_name'=>$fullName,'role'=>'ADMIN','active'=>1,
-    'password_hash'=>password_hash($password, PASSWORD_DEFAULT),
-], ['atomicWarnings'=>true]);
+createFirstAdmin($username, $fullName, $password);
 echo "Admin created.\n";
