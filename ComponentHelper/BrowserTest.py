@@ -1,6 +1,6 @@
 """Optional developer test: requires Python Playwright, Chromium and internet access to the official jQuery CDN."""
 from pathlib import Path
-import subprocess, re, hashlib, base64
+import subprocess, re, hashlib, base64, shutil
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright
 root=Path(__file__).resolve().parent.parent
@@ -24,7 +24,8 @@ def check(ok,name):
     count+=1; print('PASS',name)
 try:
     with sync_playwright() as p:
-        browser=p.chromium.launch(executable_path='/usr/bin/chromium',args=['--no-sandbox'])
+        system_chromium=shutil.which('chromium')
+        browser=p.chromium.launch(executable_path=system_chromium,args=['--no-sandbox'])
         page=browser.new_page(); errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
         page.set_content(html)
         page.add_script_tag(content=jquery.decode('utf-8'))
