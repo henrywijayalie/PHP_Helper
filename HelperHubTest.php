@@ -32,7 +32,7 @@ try {
     hubCheck(session_status() !== PHP_SESSION_ACTIVE && !SessionHelper::isActive(), 'load does not start sessions');
     hubCheck($output === '', 'load produces no output and permits repeat inclusion');
     hubCheck(date_default_timezone_get() === $timezone && error_reporting() === $reporting, 'load preserves timezone and error reporting');
-    foreach ([LogHelper::class, SessionHelper::class, DateHelper::class, NumberHelper::class, StringHelper::class, ValidationHelper::class] as $class) {
+    foreach ([LogHelper::class, SessionHelper::class, EnvHelper::class, DateHelper::class, NumberHelper::class, StringHelper::class, ValidationHelper::class] as $class) {
         hubCheck(class_exists($class, false), $class . ' loaded');
     }
     foreach (['db_query','db_select','db_select_one','db_scalar','db_execute','db_insert','db_insert_batch','db_bulkCopy','db_update','db_delete','db_exists','db_count','db_paginate','db_stream','db_transaction','db_last_insert_id'] as $function) {
