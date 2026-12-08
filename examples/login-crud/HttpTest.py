@@ -1,5 +1,6 @@
 """MySQL demo E2E. Run only on the isolated demo database and local test server."""
-import os
+import getpass
+import warnings
 import re
 import secrets
 import urllib.error
@@ -8,10 +9,11 @@ import urllib.request
 from http.cookiejar import CookieJar
 
 BASE = 'http://127.0.0.1:8080'
-ADMIN = os.environ.get('APP_TEST_ADMIN_USER')
-PASSWORD = os.environ.get('APP_TEST_ADMIN_PASSWORD')
-if not ADMIN or not PASSWORD:
-    raise SystemExit('Set APP_TEST_ADMIN_USER and APP_TEST_ADMIN_PASSWORD for the isolated demo.')
+ADMIN = input('Fixture admin username [admin]: ').strip() or 'admin'
+warnings.filterwarnings('error', category=getpass.GetPassWarning)
+PASSWORD = getpass.getpass('Fixture admin password: ')
+if not PASSWORD:
+    raise SystemExit('Password required for the isolated demo.')
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
