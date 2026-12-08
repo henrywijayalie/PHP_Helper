@@ -25,6 +25,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             SessionHelper::clear();
             SessionHelper::set('user_id', (int)$user['id']);
             SessionHelper::set('auth_version', (int)$user['auth_version']);
+            SessionHelper::set('app_license', checkLicenseAtLogin());
             SessionHelper::close();
             redirect('/index.php');
         }
