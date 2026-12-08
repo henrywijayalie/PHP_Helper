@@ -10,7 +10,7 @@ Salin atau checkout seluruh struktur repository; jangan menyalin helper.php saja
 require_once __DIR__ . '/PHP_Helper/helper.php';
 ```
 
-Sesuaikan path dengan lokasi repository. Hub memuat delapan modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
+Sesuaikan path dengan lokasi repository. Hub memuat sembilan modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
 
 ```php
 require_once __DIR__ . '/PHP_Helper/helper.php';
@@ -52,6 +52,7 @@ $nasabah = db_select_one($pdo, 'nasabah', ['id' => 1]);
 | ValidationHelper | V1 | Validasi individual dan schema | [API dan contoh](docs/ValidationHelper.md) |
 | SessionHelper | V1 | Session login, idle/absolute timeout, guard UI/API, cookie dan logout | [API dan konfigurasi](docs/SessionHelper.md) |
 | EnvHelper | V1 | Konfigurasi file .env immutable, akses string/int/bool | [API dan format file](docs/EnvHelper.md) |
+| LicenseHelper | V3 | Online license check once after login, session gate | [API dan arsitektur](docs/LicenseHelper.md) |
 
 ## Struktur
 
@@ -69,6 +70,10 @@ PHP_Helper/
     LogHelper.php
     LogHelperTest.php
     README.md
+    TEST_REPORT.txt
+  LicenseHelper/
+    LicenseHelper.php
+    LicenseHelperTest.php
     TEST_REPORT.txt
   EnvHelper/
     EnvHelper.php
@@ -96,8 +101,11 @@ PHP_Helper/
     ValidationHelper.md
     SessionHelper.md
     EnvHelper.md
+    LicenseHelper.md
   examples/
     login-crud/  # Login, dashboard, Master User CRUD (MySQL)
+    license-server/  # Vendor only: generator and validation API
+    license-client/  # Separate client-side example
 ```
 
 Dokumen audit QueryHelper tetap berada di root untuk mempertahankan struktur V2 dan kompatibilitas runner yang ada.
@@ -111,13 +119,14 @@ php -l helper.php
 php HelperHubTest.php
 php LogHelper/LogHelperTest.php
 php EnvHelper/EnvHelperTest.php
+php LicenseHelper/LicenseHelperTest.php
 php SessionHelper/SessionHelperTest.php
 python SessionHelper/SessionHelperHttpTest.py
 php Utilities/UtilitiesTest.php
 php QueryHelperTest.php
 ```
 
-HelperHubTest memeriksa loading delapan modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
+HelperHubTest memeriksa loading sembilan modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
 
 Laporan historis sebelum penambahan SessionHelper: loader dan smoke test non-database lulus 28 pemeriksaan pada PHP 8.4.24 CLI dengan salinan lokal QueryHelper V1 dan helper V1 lainnya. Checkout V2 gabungan belum dapat dieksekusi di lingkungan lokal tersebut karena akses GitHub langsung dan driver PDO tidak tersedia. Jalankan ulang test pada branch integrasi ini sebelum deployment. Status pengujian V2 asli ada pada laporan Codex, bukan bukti uji ulang integrasi.
 
@@ -140,6 +149,10 @@ Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual d
 ## Mini project: Login & Master User
 
 [Contoh aplikasi MySQL](examples/login-crud/README.md) menyediakan login, Dashboard, Master User CRUD, logout, schema MySQL 8.x, installer admin satu kali melalui browser, dan runner HTTP end-to-end. Instalasi standar menggunakan File Manager/FTP, .env, dan phpMyAdmin; tidak membutuhkan terminal. Seluruh helper dimuat melalui helper.php. Konfigurasi aplikasi dibaca dari .env dan password admin dibuat melalui form setup (CLI/stdin opsional). MySQL end-to-end belum diuji pada environment pembuat karena pdo_mysql dan server MySQL tidak tersedia.
+
+## License server (vendor only)
+
+[Generator dan API validasi](examples/license-server/README.md) berada di deployment vendor terpisah. Jangan menyalin folder vendor ke customer. [Contoh validator](examples/license-client/README.md) tidak membutuhkan signing/decryption keys. Aplikasi customer membaca license.lic di samping .env dan memanggil server HTTPS sekali setelah login berhasil; aktivitas berikutnya memeriksa hasil session. Jika license invalid atau server tidak tersedia, login dan logout tetap diizinkan, tetapi business access ditolak. V1/V2 token offline tidak kompatibel dan harus diterbitkan ulang.
 
 ## Dokumen teknis
 
