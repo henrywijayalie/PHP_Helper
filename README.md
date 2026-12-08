@@ -168,7 +168,7 @@ Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual d
 
 ## Reusable UI components
 
-[ComponentHelper V1](docs/ComponentHelper.md) renders dropdown, date, datetime, radio, checkbox, and checkbox group with scoped CSS and consistent jQuery get/set/getData/validate/setOptions APIs. Frontend assets must be loaded explicitly using the application's local jQuery. [Demo](examples/component-demo/README.md). Tests: 23 PHP + 21 Chromium checks passed. Existing login CRUD UI is unchanged.
+[ComponentHelper V1](docs/ComponentHelper.md) renders dropdown, date, datetime, radio, checkbox, and checkbox group with scoped CSS and consistent jQuery get/set/getData/validate/setOptions APIs. Frontend demo uses the official pinned jQuery 4.1.0 full-build HTTPS CDN with SRI; browser internet access is required. Component CSS/JS remain local. [Demo](examples/component-demo/README.md). Historical tests: 23 PHP + 21 Chromium checks passed with jQuery 3.6.1; 4.1.0 runtime regression pending. Existing login CRUD UI is unchanged.
 
 ## Dokumen teknis
 
