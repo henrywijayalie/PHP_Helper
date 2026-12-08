@@ -45,9 +45,28 @@ class DbQueryException extends RuntimeException
 
 final class DbTransactionException extends DbQueryException
 {
+    public function __construct(
+        Throwable $original,
+        public readonly Throwable $cleanupError,
+        public readonly string $outcome = 'rollbackUnknown',
+    ) {
+        parent::__construct('transaction cleanup', null, $original);
+    }
+}
+
+final class DbCursorException extends DbQueryException
+{
     public function __construct(Throwable $original, public readonly Throwable $cleanupError)
     {
-        parent::__construct('transaction cleanup', null, $original);
+        parent::__construct('cursor cleanup', null, $original);
+    }
+}
+
+final class DbWarningException extends DbQueryException
+{
+    public function __construct(string $stage, public readonly int $warningCount)
+    {
+        parent::__construct($stage, '01000');
     }
 }
 
@@ -83,11 +102,16 @@ final class DbhOptions
         'batchSize' => 500,
         'transactionMode' => 'ALL',
         'batchBytes' => 4194304,
+        'warningPolicy' => null,
     ];
+    public const MUTATION = ['warningPolicy' => null, 'atomicWarnings' => false];
 
     public static function read(array $options, array $defaults = []): array
     {
         $known = $defaults + self::COMMON;
+        if ($options === []) {
+            return $known;
+        }
         if (array_diff_key($options, $known)) {
             throw new InvalidArgumentException('An unknown query option was supplied.');
         }
@@ -158,21 +182,29 @@ final class DbhDialect
         if (!is_string($name) || strlen($name) > $parts * ($this->identifierLength + 1)) {
             throw new InvalidArgumentException('Invalid SQL identifier.');
         }
+        if (!str_contains($name, '.')) {
+            return $this->segment($name);
+        }
         $segments = explode('.', $name);
         if (count($segments) > $parts) {
             throw new InvalidArgumentException('Too many SQL identifier segments.');
         }
         foreach ($segments as &$segment) {
-            if (strlen($segment) > $this->identifierLength || !preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $segment)) {
-                throw new InvalidArgumentException('Invalid SQL identifier segment.');
-            }
-            $segment = match ($this->driver) {
-                'mysql' => '`' . $segment . '`',
-                'sqlsrv', 'sqlite' => '[' . $segment . ']',
-                default => '"' . $segment . '"',
-            };
+            $segment = $this->segment($segment);
         }
         return implode('.', $segments);
+    }
+
+    private function segment(string $name): string
+    {
+        if (strlen($name) > $this->identifierLength || !preg_match('/\A[A-Za-z_][A-Za-z0-9_]*\z/', $name)) {
+            throw new InvalidArgumentException('Invalid SQL identifier segment.');
+        }
+        return match ($this->driver) {
+            'mysql' => '`' . $name . '`',
+            'sqlsrv', 'sqlite' => '[' . $name . ']',
+            default => '"' . $name . '"',
+        };
     }
 
     public function tableParts(): int
@@ -232,6 +264,7 @@ final class DbhDialect
 final class DbhContext
 {
     public readonly DbhDialect $dialect;
+    public readonly bool $logging;
     private readonly ?array $tables;
     private readonly ?array $columns;
 
@@ -244,6 +277,7 @@ final class DbhContext
         if ($options['logger'] !== null && !is_callable($options['logger'])) {
             throw new InvalidArgumentException('logger must be callable.');
         }
+        $this->logging = $options['logger'] !== null;
         $threshold = $options['slowMs'];
         if ((!is_int($threshold) && !is_float($threshold)) || !is_finite($threshold) || $threshold < 0) {
             throw new InvalidArgumentException('slowMs must be a finite nonnegative number.');
@@ -311,6 +345,24 @@ final class DbhContext
             // Observers must never alter the outcome of a database operation.
         }
     }
+
+    public function warningPolicy(bool $onByDefault): string
+    {
+        $policy = $this->options['warningPolicy'] ?? match (true) {
+            $onByDefault && $this->dialect->driver === 'mysql' => 'ERROR',
+            default => 'IGNORE',
+        };
+        if (!in_array($policy, ['ERROR', 'LOG', 'IGNORE'], true)) {
+            throw new InvalidArgumentException('warningPolicy must be ERROR, LOG or IGNORE.');
+        }
+        if ($policy !== 'IGNORE' && $this->dialect->driver !== 'mysql') {
+            throw new InvalidArgumentException('Warning diagnostics are supported through pdo_mysql.');
+        }
+        if ($policy === 'LOG' && !$this->logging) {
+            throw new InvalidArgumentException('warningPolicy LOG requires a logger.');
+        }
+        return $policy;
+    }
 }
 
 /** @internal */
@@ -347,6 +399,12 @@ final class DbhParameters
     /** @return array{mixed,int} */
     public static function value(mixed $value): array
     {
+        if (is_int($value)) {
+            return [$value, PDO::PARAM_INT];
+        }
+        if (is_string($value)) {
+            return [$value, PDO::PARAM_STR];
+        }
         if ($value instanceof DbParam) {
             $type = $value->type;
             $value = $value->value;
@@ -366,8 +424,6 @@ final class DbhParameters
         return match (true) {
             $value === null => [null, PDO::PARAM_NULL],
             is_bool($value) => [$value, PDO::PARAM_BOOL],
-            is_int($value) => [$value, PDO::PARAM_INT],
-            is_string($value) => [$value, PDO::PARAM_STR],
             is_float($value) && is_finite($value) => [sprintf('%.17H', $value), PDO::PARAM_STR],
             $value instanceof DateTimeInterface => [$value->format('Y-m-d H:i:s.u'), PDO::PARAM_STR],
             self::stream($value) => [$value, PDO::PARAM_LOB],
@@ -442,7 +498,15 @@ final class DbhExecution
         if (trim($sql) === '') {
             throw new InvalidArgumentException('SQL must not be empty.');
         }
-        return self::checked('prepare', $context->pdo, fn () => $context->pdo->prepare($sql));
+        try {
+            $stmt = $context->pdo->prepare($sql);
+        } catch (PDOException $error) {
+            throw self::error('prepare', $context->pdo, $error);
+        }
+        if ($stmt === false) {
+            throw self::error('prepare', $context->pdo);
+        }
+        return $stmt;
     }
 
     public static function run(
@@ -452,9 +516,12 @@ final class DbhExecution
         array $parameters,
         ?int $batchSize = null,
         ?PDOStatement $warningCheck = null,
+        string $warningPolicy = 'ERROR',
+        ?Closure $onExecuted = null,
     ): PDOStatement {
-        $start = hrtime(true);
-        $detail = $batchSize === null ? [] : ['batchSize' => $batchSize];
+        $logging = $context->logging;
+        $start = $logging ? hrtime(true) : 0;
+        $detail = $logging && $batchSize !== null ? ['batchSize' => $batchSize] : [];
         try {
             $stmt = is_string($query) ? self::prepare($context, $query) : $query;
             try {
@@ -474,28 +541,66 @@ final class DbhExecution
             } catch (PDOException $error) {
                 throw self::error('bind', $stmt, $error);
             }
-            self::checked('execute', $stmt, $stmt->execute(...));
+            try {
+                if (!$stmt->execute()) {
+                    throw self::error('execute', $stmt);
+                }
+            } catch (PDOException $error) {
+                throw self::error('execute', $stmt, $error);
+            }
+            if ($onExecuted !== null) {
+                try {
+                    $onExecuted();
+                } catch (Throwable $error) {
+                    self::close($stmt, $error);
+                    throw $error;
+                }
+            }
             if ($warningCheck !== null) {
-                self::checkMysqlInsertWarnings($warningCheck);
+                $warningStage = $operation === 'update' || $operation === 'execute'
+                    ? 'mutation warning check' : 'insert warning check';
+                try {
+                    $count = self::mysqlWarnings($warningCheck, $warningStage);
+                } catch (Throwable $error) {
+                    self::close($stmt, $error);
+                    throw $error;
+                }
+                if ($count > 0 && $warningPolicy === 'ERROR') {
+                    $error = new DbWarningException($warningStage, $count);
+                    self::close($stmt, $error);
+                    throw $error;
+                }
+                if ($count > 0) {
+                    $detail['warningCount'] = $count;
+                }
             }
         } catch (DbQueryException $error) {
-            $context->log($operation, $error->stage, 'failed', $start, $detail + ['sqlState' => $error->sqlState]);
+            if ($logging) {
+                $detail['sqlState'] = $error->sqlState;
+                if ($error instanceof DbWarningException) {
+                    $detail['warningCount'] = $error->warningCount;
+                }
+                $context->log($operation, $error->stage, 'failed', $start, $detail);
+            }
             throw $error;
         }
-        $context->log($operation, 'execute', 'ok', $start, $detail);
+        if ($logging) {
+            $context->log($operation, 'execute', 'ok', $start, $detail);
+        }
         return $stmt;
     }
 
-    private static function checkMysqlInsertWarnings(PDOStatement $diagnostic): void
+    private static function mysqlWarnings(PDOStatement $diagnostic, string $stage): int
     {
         // Run before any logger callback or ordinary SQL can replace the diagnostic area.
         $original = null;
         try {
-            self::checked('insert warning check', $diagnostic, $diagnostic->execute(...));
+            self::checked($stage, $diagnostic, $diagnostic->execute(...));
             $row = self::fetch($diagnostic, PDO::FETCH_NUM);
-            if ($row === false || !in_array($row[0], [0, '0'], true)) {
-                throw new DbQueryException('insert warning check', $row === false ? null : '01000');
+            if ($row === false || (!is_int($row[0]) && !(is_string($row[0]) && preg_match('/\A[0-9]+\z/', $row[0])))) {
+                throw new DbQueryException($stage);
             }
+            return (int) $row[0];
         } catch (Throwable $error) {
             $original = $error;
             throw $error;
@@ -528,32 +633,44 @@ final class DbhExecution
         PDOStatement $stmt,
         callable $consume,
     ): mixed {
-        $start = hrtime(true);
+        $logging = $context->logging;
+        $start = $logging ? hrtime(true) : 0;
         $original = null;
         try {
             $result = $consume($stmt);
             self::checkFetchState($stmt);
         } catch (Throwable $error) {
             $original = $error instanceof PDOException ? self::error('fetch', $stmt, $error) : $error;
-            $context->log($operation, 'consume', 'failed', $start);
+            if ($logging) {
+                $context->log($operation, 'consume', 'failed', $start);
+            }
             throw $original;
         } finally {
             self::close($stmt, $original);
         }
-        $mutating = in_array($operation, ['execute', 'insert', 'insertBatch', 'bulkCopy', 'update', 'delete'], true);
-        $detail = $mutating && is_int($result) ? ['affectedRows' => $result] : [];
-        $context->log($operation, 'consume', 'ok', $start, $detail);
+        if ($logging) {
+            $mutating = in_array($operation, ['execute', 'insert', 'insertBatch', 'bulkCopy', 'update', 'delete'], true);
+            $detail = $mutating && is_int($result) ? ['affectedRows' => $result] : [];
+            $context->log($operation, 'consume', 'ok', $start, $detail);
+        }
         return $result;
     }
 
     public static function close(PDOStatement $stmt, ?Throwable $original = null): void
     {
         try {
-            self::checked('close cursor', $stmt, $stmt->closeCursor(...));
+            try {
+                if (!$stmt->closeCursor()) {
+                    throw self::error('close cursor', $stmt);
+                }
+            } catch (PDOException $error) {
+                throw self::error('close cursor', $stmt, $error);
+            }
         } catch (Throwable $error) {
             if ($original === null) {
                 throw $error;
             }
+            throw new DbCursorException($original, $error);
         }
     }
 
@@ -600,9 +717,17 @@ final class DbhConditions
             return ['', true];
         }
         if (!array_is_list($condition)) {
+            if ($this->nodes + count($condition) > 4096 || $depth === 24) {
+                throw new InvalidArgumentException('Condition tree exceeds its depth or size limit.');
+            }
+            $this->nodes += count($condition);
+            if (count($condition) === 1) {
+                $column = array_key_first($condition);
+                return $this->equality($column, $condition[$column]);
+            }
             $items = [];
             foreach ($condition as $column => $value) {
-                $items[] = $this->compile([$column, '=', $value], $depth + 1);
+                $items[] = $this->equality($column, $value);
             }
             return $this->combine('AND', $items);
         }
@@ -626,6 +751,18 @@ final class DbhConditions
             return $this->combine($operator, $items);
         }
         return $this->comparison($condition);
+    }
+
+    private function equality(string|int $name, mixed $value): array
+    {
+        $column = $this->context->column($name);
+        if (DbhParameters::isNull($value)) {
+            return [$column . ' IS NULL', null];
+        }
+        $operand = $value instanceof DbColumn && $this->read
+            ? $this->context->column($value->name)
+            : $this->parameters->add($value);
+        return [$column . ' = ' . $operand, null];
     }
 
     private function combine(string $operator, array $items): array
@@ -719,47 +856,51 @@ final class DbhSelect
         $this->conditions = new DbhConditions($context, $this->parameters, true);
     }
 
-    public function build(string|array $table, array $where, array $options, bool $count = false): array
-    {
+    public function build(
+        string|array $table,
+        array $where,
+        array $options,
+        bool $count = false,
+        bool $exists = false,
+    ): array {
         $distinct = DbhOptions::bool($options['distinct'], 'distinct');
-        $group = DbhOptions::list($options['groupBy'], 'groupBy');
+        $group = $options['groupBy'] === [] ? [] : DbhOptions::list($options['groupBy'], 'groupBy');
         $projections = DbhOptions::list($options['columns'], 'columns');
-        $joins = DbhOptions::list($options['joins'], 'joins');
+        $joins = $options['joins'] === [] ? [] : DbhOptions::list($options['joins'], 'joins');
         if (!is_array($options['having']) || $projections === []) {
             throw new InvalidArgumentException('SELECT needs a projection list and an array for HAVING.');
         }
-        if ($count && $projections === ['*'] && !$distinct && $group === [] && $options['having'] === []) {
-            $projections = [[new DbRaw('1'), 'qh_one']];
-        }
-        $columns = [];
-        foreach ($projections as $column) {
-            $columns[] = $this->projection($column);
+        $plainWildcard = $projections === ['*'] && !$distinct && $group === [] && $options['having'] === [];
+        if ($plainWildcard && ($exists || $count)) {
+            $columns = $count ? '1 AS qh_one' : '1';
+        } else {
+            $columns = implode(', ', array_map($this->projection(...), $projections));
         }
 
         $from = ' FROM ' . $this->table($table);
         foreach ($joins as $join) {
             $from .= $this->join($join);
         }
-        [$filter] = $this->conditions->compile($where);
-        if ($filter !== '') {
+        if ($where !== []) {
+            [$filter] = $this->conditions->compile($where);
             $from .= ' WHERE ' . $filter;
         }
         if ($group !== []) {
             $from .= ' GROUP BY ' . implode(', ', array_map($this->expression(...), $group));
         }
-        [$having] = $this->conditions->compile($options['having']);
-        if ($having !== '') {
+        if ($options['having'] !== []) {
+            [$having] = $this->conditions->compile($options['having']);
             $from .= ' HAVING ' . $having;
         }
 
         $prefix = 'SELECT ' . ($distinct ? 'DISTINCT ' : '');
-        $select = implode(', ', $columns) . $from;
+        $select = $columns . $from;
         if ($count) {
             $function = $this->context->dialect->driver === 'sqlsrv' ? 'COUNT_BIG(*)' : 'COUNT(*)';
             $sql = 'SELECT ' . $function . ' FROM (' . $prefix . $select . ') AS qh_count';
             return [$sql, $this->parameters->all()];
         }
-        $order = $this->order($options['orderBy']);
+        $order = $options['orderBy'] === [] ? '' : $this->order($options['orderBy']);
         $limit = $options['limit'] === null ? null : DbhOptions::int($options['limit'], 1, 'limit');
         $offset = $options['offset'] === null ? null : DbhOptions::int($options['offset'], 0, 'offset');
         [$top, $tail] = $this->context->dialect->pagination($limit, $offset, $order !== '');
@@ -841,19 +982,44 @@ final class DbhSelect
 /** @internal */
 final class DbhTransaction
 {
-    private readonly ?string $savepoint;
+    private readonly bool $owned;
+    private readonly string $savepoint;
+    private readonly string $commitGuard;
+    private readonly ?string $serverTransaction;
     public bool $rolledBack = false;
 
     public function __construct(private readonly DbhContext $context)
     {
         $pdo = $context->pdo;
-        if (self::active($pdo)) {
-            $this->savepoint = 'qh_' . bin2hex(random_bytes(12));
-            $command = $context->dialect->driver === 'sqlsrv' ? 'SAVE TRANSACTION ' : 'SAVEPOINT ';
-            $this->command('savepoint', $command . $this->savepoint);
-        } else {
-            $this->savepoint = null;
+        $this->owned = !self::active($pdo);
+        $this->savepoint = 'qh_' . bin2hex(random_bytes(12));
+        $this->commitGuard = $this->savepoint . '_c';
+        if ($this->owned) {
             DbhExecution::checked('begin transaction', $pdo, $pdo->beginTransaction(...));
+        }
+        try {
+            if ($context->dialect->driver === 'sqlsrv') {
+                $this->serverTransaction = $this->sqlServerState()[0];
+                if (!$this->owned) {
+                    $this->command('savepoint', 'SAVE TRANSACTION ' . $this->savepoint);
+                }
+            } else {
+                $this->serverTransaction = null;
+                $this->command('savepoint', 'SAVEPOINT ' . $this->savepoint);
+                if ($this->owned) {
+                    $this->command('savepoint guard', 'SAVEPOINT ' . $this->commitGuard);
+                }
+            }
+        } catch (Throwable $original) {
+            // The callback has not received the connection yet.
+            if ($this->owned) {
+                try {
+                    DbhExecution::checked('rollback', $pdo, $pdo->rollBack(...));
+                } catch (Throwable $cleanup) {
+                    throw new DbTransactionException($original, $cleanup);
+                }
+            }
+            throw $original;
         }
     }
 
@@ -877,11 +1043,49 @@ final class DbhTransaction
         if (!self::active($pdo)) {
             throw new DbQueryException('transaction ownership');
         }
-        if ($this->savepoint === null) {
-            DbhExecution::checked('commit', $pdo, $pdo->commit(...));
-        } elseif ($this->context->dialect->driver !== 'sqlsrv') {
-            $this->command('release savepoint', 'RELEASE SAVEPOINT ' . $this->savepoint);
+        if ($this->serverTransaction !== null) {
+            [$transaction, $state] = $this->sqlServerState();
+            if ($transaction !== $this->serverTransaction) {
+                throw new DbQueryException('transaction ownership');
+            }
+            if ($state !== 1) {
+                throw new DbQueryException('uncommittable transaction');
+            }
+        } else {
+            $guard = $this->owned ? $this->commitGuard : $this->savepoint;
+            try {
+                $this->command('release savepoint', 'RELEASE SAVEPOINT ' . $guard);
+            } catch (DbQueryException $error) {
+                throw new DbQueryException('transaction ownership', $error->sqlState, $error);
+            }
         }
+        if ($this->owned) {
+            DbhExecution::checked('commit', $pdo, $pdo->commit(...));
+        }
+    }
+
+    /** @return array{string,int} */
+    private function sqlServerState(): array
+    {
+        $pdo = $this->context->pdo;
+        $stmt = DbhExecution::checked(
+            'transaction identity',
+            $pdo,
+            fn () => $pdo->query('SELECT CURRENT_TRANSACTION_ID(), XACT_STATE()'),
+        );
+        $original = null;
+        try {
+            $row = DbhExecution::fetch($stmt, PDO::FETCH_NUM);
+        } catch (Throwable $error) {
+            $original = $error;
+            throw $error;
+        } finally {
+            DbhExecution::close($stmt, $original);
+        }
+        if ($row === false || !isset($row[0], $row[1]) || (int) $row[1] === 0) {
+            throw new DbQueryException('transaction ownership');
+        }
+        return [(string) $row[0], (int) $row[1]];
     }
 
     private function rollback(): void
@@ -891,26 +1095,41 @@ final class DbhTransaction
             // It may have been implicitly committed, aborted or disconnected.
             throw new DbQueryException('transaction state on rollback');
         }
-        if ($this->savepoint === null) {
-            DbhExecution::checked('rollback', $pdo, $pdo->rollBack(...));
-        } elseif ($this->context->dialect->driver === 'sqlsrv') {
-            $this->command('rollback savepoint', 'ROLLBACK TRANSACTION ' . $this->savepoint);
+        if ($this->serverTransaction !== null) {
+            [$transaction, $state] = $this->sqlServerState();
+            if ($transaction !== $this->serverTransaction) {
+                throw new DbQueryException('transaction ownership');
+            }
+            if (!$this->owned) {
+                if ($state !== 1) {
+                    throw new DbQueryException('uncommittable transaction');
+                }
+                $this->command('rollback savepoint', 'ROLLBACK TRANSACTION ' . $this->savepoint);
+            }
         } else {
             $this->command('rollback savepoint', 'ROLLBACK TO SAVEPOINT ' . $this->savepoint);
-            $this->command('release savepoint', 'RELEASE SAVEPOINT ' . $this->savepoint);
+            if (!$this->owned) {
+                $this->command('release savepoint', 'RELEASE SAVEPOINT ' . $this->savepoint);
+            }
+        }
+        if ($this->owned) {
+            DbhExecution::checked('rollback', $pdo, $pdo->rollBack(...));
         }
         $this->rolledBack = true;
     }
 
     public function run(callable $callback): mixed
     {
-        $start = hrtime(true);
+        $logging = $this->context->logging;
+        $start = $logging ? hrtime(true) : 0;
+        $returned = false;
         try {
             $result = $callback($this->context->pdo);
+            $returned = true;
             $this->complete();
         } catch (Throwable $original) {
             try {
-                $rejectedPgCommit = $this->savepoint === null && $this->context->dialect->driver === 'pgsql'
+                $rejectedPgCommit = $this->owned && $this->context->dialect->driver === 'pgsql'
                     && $original instanceof DbQueryException && $original->stage === 'commit'
                     && str_starts_with($original->sqlState ?? '', '23') && !self::active($this->context->pdo);
                 if ($rejectedPgCommit) {
@@ -920,13 +1139,21 @@ final class DbhTransaction
                     $this->rollback();
                 }
             } catch (Throwable $cleanup) {
-                $this->context->log('transaction', 'rollback', 'failed', $start);
-                throw new DbTransactionException($original, $cleanup);
+                $outcome = $returned && $original instanceof DbQueryException && $original->stage === 'commit'
+                    ? 'commitUnknown' : 'rollbackUnknown';
+                if ($logging) {
+                    $this->context->log('transaction', 'rollback', 'failed', $start, ['outcome' => $outcome]);
+                }
+                throw new DbTransactionException($original, $cleanup, $outcome);
             }
-            $this->context->log('transaction', 'rollback', 'ok', $start);
+            if ($logging) {
+                $this->context->log('transaction', 'rollback', 'ok', $start);
+            }
             throw $original;
         }
-        $this->context->log('transaction', 'complete', 'ok', $start, ['savepoint' => $this->savepoint !== null]);
+        if ($logging) {
+            $this->context->log('transaction', 'complete', 'ok', $start, ['savepoint' => !$this->owned]);
+        }
         return $result;
     }
 }
@@ -939,11 +1166,12 @@ final class DbhInsertWriter
     private readonly string $table;
     private string $columns = '';
     private string $prefix = '';
-    private array $placeholders = [];
     private ?PDOStatement $prepared = null;
     private ?PDOStatement $warningCheck = null;
     private int $preparedCount = 0;
     private int $rowLimit;
+    private readonly string $warningPolicy;
+    private string $tuple;
 
     public function __construct(
         private readonly DbhContext $context,
@@ -953,6 +1181,7 @@ final class DbhInsertWriter
         $this->table = $context->table($table);
         $this->batchSize = DbhOptions::int($context->options['batchSize'], 1, 'batchSize');
         $this->batchBytes = DbhOptions::int($context->options['batchBytes'], 1, 'batchBytes', 67108864);
+        $this->warningPolicy = $context->warningPolicy(true);
     }
 
     public function configure(array $names): void
@@ -971,10 +1200,14 @@ final class DbhInsertWriter
             $seen[$key] = true;
         }
         $this->columns = implode(', ', $columns);
+        if ($this->strategy === 'NATIVE') {
+            $this->rowLimit = min(10000, $this->batchSize);
+            return;
+        }
         $verb = $this->context->dialect->driver === 'sqlite' ? 'INSERT OR ABORT INTO ' : 'INSERT INTO ';
         $this->prefix = $verb . $this->table . ' (' . $this->columns . ') VALUES ';
-        // Reserve space for the worst-case placeholder name and separators.
-        $sqlRows = intdiv(max(0, 262144 - strlen($this->prefix)), 10 * count($names) + 4);
+        $this->tuple = '(' . implode(', ', array_fill(0, count($names), '?')) . ')';
+        $sqlRows = intdiv(max(0, 262144 - strlen($this->prefix)), strlen($this->tuple) + 2);
         $bindRows = intdiv($this->context->dialect->maxParameters, count($names));
         $this->rowLimit = min(1000, $this->batchSize, $sqlRows, $bindRows);
         if ($this->rowLimit < 1) {
@@ -1006,8 +1239,9 @@ final class DbhInsertWriter
     {
         if ($this->strategy === 'NATIVE') {
             $lines = [];
+            $serialize = $this->copyValue(...);
             foreach ($rows as $row) {
-                $lines[] = implode("\t", array_map($this->copyValue(...), $row));
+                $lines[] = implode("\t", array_map($serialize, $row));
             }
             $metrics?->attempt(count($rows));
             $this->copy($lines);
@@ -1028,34 +1262,32 @@ final class DbhInsertWriter
     {
         $size = count($rows);
         $bindings = [];
-        $tuples = [];
-        $changed = $this->prepared === null || $size !== $this->preparedCount;
+        $index = 0;
         foreach ($rows as $row) {
-            $keys = [];
             foreach ($row as $parameter) {
-                $index = count($bindings);
-                $key = $this->placeholders[$index] ??= ':p' . $index;
-                $bindings[$key] = $parameter;
-                if ($changed) {
-                    $keys[] = $key;
-                }
-            }
-            if ($changed) {
-                $tuples[] = '(' . implode(', ', $keys) . ')';
+                $bindings[++$index] = $parameter;
             }
         }
         $metrics?->attempt($size);
         $query = $this->prepared;
-        if ($changed) {
+        if ($query === null || $size !== $this->preparedCount) {
             $this->prepared = null;
-            $query = $this->prefix . implode(', ', $tuples);
+            $query = $this->prefix . implode(', ', array_fill(0, $size, $this->tuple));
         }
         try {
-            if ($this->context->dialect->driver === 'mysql') {
+            if ($this->warningPolicy !== 'IGNORE') {
                 // Preparing this diagnostic command after INSERT can replace its warning count.
                 $this->warningCheck ??= DbhExecution::prepare($this->context, 'SHOW COUNT(*) WARNINGS');
             }
-            $stmt = DbhExecution::run($this->context, $operation, $query, $bindings, $size, $this->warningCheck);
+            $stmt = DbhExecution::run(
+                $this->context,
+                $operation,
+                $query,
+                $bindings,
+                $size,
+                $this->warningCheck,
+                $this->warningPolicy,
+            );
             $this->prepared = $stmt;
             $this->preparedCount = $size;
             $affected = DbhExecution::consume(
@@ -1094,8 +1326,9 @@ final class DbhInsertWriter
     {
         $pdo = $this->context->pdo;
         $method = self::nativeMethod($this->context);
-        $start = hrtime(true);
-        $detail = ['strategy' => 'NATIVE', 'batchSize' => count($lines)];
+        $logging = $this->context->logging;
+        $start = $logging ? hrtime(true) : 0;
+        $detail = $logging ? ['strategy' => 'NATIVE', 'batchSize' => count($lines)] : [];
         try {
             DbhExecution::checked(
                 'native copy',
@@ -1103,16 +1336,20 @@ final class DbhInsertWriter
                 fn () => $pdo->$method($this->table, $lines, "\t", '~', $this->columns),
             );
         } catch (DbQueryException $error) {
-            $this->context->log(
-                'bulkCopy',
-                'native copy',
-                'failed',
-                $start,
-                $detail + ['sqlState' => $error->sqlState],
-            );
+            if ($logging) {
+                $this->context->log(
+                    'bulkCopy',
+                    'native copy',
+                    'failed',
+                    $start,
+                    $detail + ['sqlState' => $error->sqlState],
+                );
+            }
             throw $error;
         }
-        $this->context->log('bulkCopy', 'native copy', 'ok', $start, $detail);
+        if ($logging) {
+            $this->context->log('bulkCopy', 'native copy', 'ok', $start, $detail);
+        }
     }
 
     private function copyValue(array $parameter): string
@@ -1182,6 +1419,8 @@ final class DbhBulk
     private int $batches = 0;
     private int $failedBatches = 0;
     private ?int $rowsFailed = 0;
+    private ?int $rowsRolledBack = 0;
+    private int $rowsSkipped = 0;
     private string $outcome = 'pending';
     private array $errors = [];
 
@@ -1342,6 +1581,7 @@ final class DbhBulk
         $transaction = null;
         ++$this->batches;
         $before = $this->rowsAttempted;
+        $beforeExecuted = $this->rowsExecuted;
         try {
             $write = fn () => $this->writer->write($rows, 'bulkCopy', $this);
             if ($this->mode === 'BATCH') {
@@ -1363,6 +1603,10 @@ final class DbhBulk
             }
             if ($error instanceof DbTransactionException) {
                 $this->rowsCommitted = null;
+                $this->rowsRolledBack = null;
+            } elseif ($transaction?->rolledBack) {
+                $this->rowsRolledBack = $beforeExecuted === null || $this->rowsRolledBack === null
+                    ? null : $this->rowsRolledBack + $this->rowsExecuted - $beforeExecuted;
             }
             $state = $error instanceof DbQueryException ? $error->sqlState : null;
             if (count($this->errors) < $this->context->options['maxErrors']) {
@@ -1374,6 +1618,7 @@ final class DbhBulk
             if (!$canContinue || $this->failedBatches >= $this->context->options['maxErrors']) {
                 throw $error;
             }
+            $this->rowsSkipped += count($rows);
         }
 
         $progress = $this->context->options['onProgress'];
@@ -1450,9 +1695,11 @@ final class DbhBulk
             if ($transaction?->rolledBack) {
                 $this->outcome = $this->callerTransaction ? 'rolledBackToSavepoint' : 'rolledBack';
                 $this->rowsCommitted = $this->callerTransaction ? null : 0;
+                $this->rowsRolledBack = $this->rowsExecuted;
             } elseif ($error instanceof DbTransactionException) {
-                $this->outcome = 'unknown';
+                $this->outcome = $error->outcome;
                 $this->rowsCommitted = null;
+                $this->rowsRolledBack = null;
             }
             if ($error instanceof DbhBulkCancellation) {
                 return $this->finish('cancelled');
@@ -1485,6 +1732,14 @@ final class DbhBulk
             'rowsExecuted' => $this->rowsExecuted,
             'rowsCommitted' => $this->rowsCommitted,
             'rowsFailed' => $this->rowsFailed,
+            'rowsRolledBack' => $this->rowsRolledBack,
+            'rowsSkipped' => $this->rowsSkipped,
+            'rowsWithUnknownOutcome' => match ($this->outcome) {
+                'commitUnknown', 'rollbackUnknown', 'unmanaged' => null,
+                default => $this->rowsExecuted === null && $this->rowsAttempted > 0
+                    && $this->outcome !== 'rolledBack' && $this->outcome !== 'rolledBackToSavepoint'
+                    ? $this->rowsAttempted : 0,
+            },
             'batchesProcessed' => $this->batches,
             'failedBatches' => $this->failedBatches,
             'totalRows' => $this->context->options['totalRows'],
@@ -1511,9 +1766,9 @@ function db_query(PDO $pdo, string $sql, array $params = [], array $options = []
 /** Execute trusted non-query SQL and return the driver's affected-row count. */
 function db_execute(PDO $pdo, string $sql, array $params = [], array $options = []): int
 {
-    $context = new DbhContext($pdo, DbhOptions::read($options));
+    $context = new DbhContext($pdo, DbhOptions::read($options, DbhOptions::MUTATION));
     $bindings = DbhParameters::custom($params, $context->dialect->maxParameters);
-    return DbhCrud::affected($context, 'execute', $sql, $bindings);
+    return DbhCrud::mutate($context, 'execute', $sql, $bindings, false);
 }
 
 /** Fetch the first field of the first row. Use $found to distinguish SQL NULL from an empty result. */
@@ -1654,9 +1909,21 @@ function db_stream(PDO $pdo, string $sql, array $params = [], array $options = [
 }
 
 /** Insert one record. Missing columns use database defaults and explicit nulls bind as NULL. */
-function db_insert(PDO $pdo, string $table, array $data, array $options = []): int
-{
-    $context = new DbhContext($pdo, DbhOptions::read($options));
+function db_insert(
+    PDO $pdo,
+    string $table,
+    array $data,
+    array $options = [],
+    ?string &$generatedId = null,
+): int {
+    $captureId = func_num_args() >= 5;
+    if ($captureId) {
+        $generatedId = null;
+    }
+    $context = new DbhContext($pdo, DbhOptions::read($options, DbhOptions::MUTATION));
+    if ($captureId && $context->dialect->driver !== 'mysql') {
+        throw new InvalidArgumentException('The generatedId output is supported through pdo_mysql.');
+    }
     if ($data === []) {
         throw new InvalidArgumentException('INSERT data must not be empty.');
     }
@@ -1675,7 +1942,15 @@ function db_insert(PDO $pdo, string $table, array $data, array $options = []): i
     }
     $verb = $context->dialect->driver === 'sqlite' ? 'INSERT OR ABORT INTO ' : 'INSERT INTO ';
     $sql = $verb . $context->table($table) . ' (' . implode(', ', $columns) . ') VALUES (' . implode(', ', $keys) . ')';
-    return DbhCrud::affected($context, 'insert', $sql, $parameters->all());
+    $id = null;
+    $capture = $captureId ? static function () use ($pdo, &$id): void {
+        $id = DbhExecution::checked('last insert ID', $pdo, $pdo->lastInsertId(...));
+    } : null;
+    $affected = DbhCrud::mutate($context, 'insert', $sql, $parameters->all(), true, $capture);
+    if ($captureId) {
+        $generatedId = $id;
+    }
+    return $affected;
 }
 
 /** Insert a single-pass iterable of records with matching sets of named columns. */
@@ -1739,6 +2014,9 @@ function db_insert_batch(PDO $pdo, string $table, iterable $records, array $opti
 /** Stream and map a source into a destination table with explicit transaction and error semantics. */
 function db_bulkCopy(PDO $pdo, string $table, iterable|PDOStatement $source, array $options = []): array
 {
+    if (($options['strategy'] ?? null) === 'NATIVE') {
+        $options += ['batchSize' => 5000];
+    }
     $context = new DbhContext($pdo, DbhOptions::read($options, DbhBulk::OPTIONS));
     return (new DbhBulk($context, $table, $source))->run();
 }
@@ -1749,7 +2027,7 @@ function db_update(PDO $pdo, string $table, array $data, array $where = [], arra
     if ($data === []) {
         throw new InvalidArgumentException('UPDATE data must not be empty.');
     }
-    $context = new DbhContext($pdo, DbhOptions::read($options, ['allowMass' => false]));
+    $context = new DbhContext($pdo, DbhOptions::read($options, ['allowMass' => false] + DbhOptions::MUTATION));
     $parameters = new DbhParameters($context->dialect->maxParameters);
     $sets = [];
     $seen = [];
@@ -1765,7 +2043,7 @@ function db_update(PDO $pdo, string $table, array $data, array $where = [], arra
     $verb = $context->dialect->driver === 'sqlite' ? 'UPDATE OR ABORT ' : 'UPDATE ';
     $sql = $verb . $context->table($table) . ' SET ' . implode(', ', $sets);
     $sql .= DbhCrud::mutationFilter($context, $parameters, $where);
-    return DbhCrud::affected($context, 'update', $sql, $parameters->all());
+    return DbhCrud::mutate($context, 'update', $sql, $parameters->all(), true);
 }
 
 /** Delete rows. An empty or provably unconditional predicate needs allowMass. */
@@ -1797,7 +2075,22 @@ function db_last_insert_id(PDO $pdo, ?string $sequence = null, array $options = 
             $sequence = $name;
         }
     }
-    return DbhExecution::checked('last insert ID', $pdo, static fn () => $pdo->lastInsertId($sequence));
+    $id = DbhExecution::checked('last insert ID', $pdo, static fn () => $pdo->lastInsertId($sequence));
+    if ($context->dialect->driver !== 'mysql' || $id !== '0') {
+        return $id;
+    }
+    // MySQL's diagnostic statement can reset PDO's cached ID without changing the session ID.
+    $stmt = DbhExecution::run($context, 'lastInsertId', 'SELECT LAST_INSERT_ID()', []);
+    $row = DbhExecution::consume(
+        $context,
+        'lastInsertId',
+        $stmt,
+        static fn (PDOStatement $stmt) => DbhExecution::fetch($stmt, PDO::FETCH_NUM),
+    );
+    if ($row === false || !isset($row[0])) {
+        throw new DbQueryException('last insert ID');
+    }
+    return (string) $row[0];
 }
 
 /** @internal */
@@ -1811,10 +2104,40 @@ final class DbhCrud
         'having' => [],
     ];
 
-    public static function affected(DbhContext $context, string $operation, string $sql, array $bindings): int
-    {
-        $stmt = DbhExecution::run($context, $operation, $sql, $bindings);
+    public static function affected(
+        DbhContext $context,
+        string $operation,
+        string $sql,
+        array $bindings,
+        ?Closure $onExecuted = null,
+    ): int {
+        $stmt = DbhExecution::run($context, $operation, $sql, $bindings, onExecuted: $onExecuted);
         return DbhExecution::consume($context, $operation, $stmt, static fn ($stmt) => $stmt->rowCount());
+    }
+
+    public static function mutate(
+        DbhContext $context,
+        string $operation,
+        string $sql,
+        array $bindings,
+        bool $warnByDefault,
+        ?Closure $onExecuted = null,
+    ): int {
+        $atomic = DbhOptions::bool($context->options['atomicWarnings'], 'atomicWarnings');
+        $policy = $context->warningPolicy($warnByDefault);
+        if ($atomic && $policy !== 'ERROR') {
+            throw new InvalidArgumentException('atomicWarnings requires warningPolicy ERROR.');
+        }
+        if ($policy === 'IGNORE') {
+            return self::affected($context, $operation, $sql, $bindings, $onExecuted);
+        }
+        $run = static function () use ($context, $operation, $sql, $bindings, $policy, $onExecuted): int {
+            $diagnostic = DbhExecution::prepare($context, 'SHOW COUNT(*) WARNINGS');
+            $stmt = DbhExecution::run($context, $operation, $sql, $bindings, null, $diagnostic, $policy, $onExecuted);
+            return DbhExecution::consume($context, $operation, $stmt, static fn (PDOStatement $stmt) => $stmt->rowCount());
+        };
+        return $policy === 'ERROR' && ($atomic || DbhTransaction::active($context->pdo))
+            ? (new DbhTransaction($context))->run($run) : $run();
     }
 
     public static function select(
@@ -1830,7 +2153,7 @@ final class DbhCrud
             }
             $options['limit'] = 1;
         }
-        [$sql, $bindings] = (new DbhSelect($context))->build($table, $where, $options);
+        [$sql, $bindings] = (new DbhSelect($context))->build($table, $where, $options, false, $operation === 'exists');
         $stmt = DbhExecution::run($context, $operation, $sql, $bindings);
         if ($operation === 'select') {
             return DbhExecution::consume(
@@ -1840,7 +2163,12 @@ final class DbhCrud
                 static fn (PDOStatement $stmt) => $stmt->fetchAll(PDO::FETCH_ASSOC),
             );
         }
-        $row = DbhExecution::consume($context, $operation, $stmt, DbhExecution::fetch(...));
+        $row = DbhExecution::consume(
+            $context,
+            $operation,
+            $stmt,
+            static fn (PDOStatement $stmt) => $stmt->fetch(PDO::FETCH_ASSOC),
+        );
         return $row === false ? null : $row;
     }
 

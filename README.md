@@ -1,4 +1,4 @@
-# PHP Native Enterprise Query Helper
+# PHP Native Enterprise Query Helper V2
 
 Query Helper menjalankan SQL dengan PDO dan menyediakan builder untuk SELECT dan CRUD, transaksi callback, pagination, streaming, batch insert, dan bulk copy lintas database. Runtime berada di satu file `QueryHelper.php`. Aplikasi menyediakan koneksi dan tetap dapat menggunakan PDO secara langsung.
 
@@ -31,17 +31,17 @@ PDO adalah parameter pertama. SQL atau tabel adalah parameter kedua. Opsi berada
 | `db_select_one(PDO $pdo, string\|array $table, array $where = [], array $options = []): ?array` | Satu baris asosiatif atau `null` jika kosong. Limit internal 1. |
 | `db_scalar(PDO $pdo, string $sql, array $params = [], ?bool &$found = null, array $options = []): mixed` | Kolom pertama baris pertama. `$found` membedakan SQL NULL (`true`) dan hasil kosong (`false`). |
 | `db_execute(PDO $pdo, string $sql, array $params = [], array $options = []): int` | `rowCount()` driver untuk SQL non-query, termasuk hasil sah 0. |
-| `db_insert(PDO $pdo, string $table, array $data, array $options = []): int` | Affected rows. Record kosong ditolak. Kolom yang absen mengikuti default database. Nilai `null` dibind sebagai SQL NULL. |
+| `db_insert(PDO $pdo, string $table, array $data, array $options = [], ?string &$generatedId = null): int` | Affected rows. Kolom yang absen memakai default database. Nilai `null` dibind sebagai SQL NULL. Output opsional `generatedId` mengambil ID dari statement pada `pdo_mysql`. |
 | `db_insert_batch(PDO $pdo, string $table, iterable $records, array $options = []): int` | Jumlah baris yang terverifikasi saat fungsi berhasil. Sumber kosong menghasilkan 0. Pada transaksi caller, baris masih menunggu commit. |
 | `db_bulkCopy(PDO $pdo, string $table, iterable\|PDOStatement $source, array $options = []): array` | Status, penghitung, dan ringkasan bulk copy. Lihat state transaksi di bawah. |
 | `db_update(PDO $pdo, string $table, array $data, array $where = [], array $options = []): int` | Affected rows. `data` kosong ditolak. |
 | `db_delete(PDO $pdo, string $table, array $where = [], array $options = []): int` | Affected rows. Predikat tanpa filter efektif membutuhkan `allowMass`. |
-| `db_exists(PDO $pdo, string\|array $table, array $where = [], array $options = []): bool` | `true` saat SELECT menghasilkan baris. Limit internal 1. |
+| `db_exists(PDO $pdo, string\|array $table, array $where = [], array $options = []): bool` | `true` saat SELECT menghasilkan baris. Proyeksi bawaan memakai konstanta pada query sederhana. Limit internal 1. |
 | `db_count(PDO $pdo, string\|array $table, array $where = [], array $options = []): int` | Jumlah baris hasil query. DISTINCT, GROUP BY, dan HAVING diperhitungkan. COUNT di luar rentang integer PHP melempar `OverflowException`. |
 | `db_paginate(PDO $pdo, string\|array $table, array $where = [], int $page = 1, int $pageSize = 25, array $options = []): array` | Data, nomor halaman, ukuran, total opsional, dan indikator navigasi. |
 | `db_stream(PDO $pdo, string $sql, array $params = [], array $options = []): Generator` | Baris asosiatif diambil bertahap. Eksekusi dimulai pada iterasi pertama. |
 | `db_transaction(PDO $pdo, callable $callback, array $options = []): mixed` | Hasil callback `function (PDO $pdo): mixed` setelah commit atau setelah scope savepoint selesai. |
-| `db_last_insert_id(PDO $pdo, ?string $sequence = null, array $options = []): string` | Nilai asli driver dengan tipe string. Ambil segera pada koneksi yang sama, sebelum commit. |
+| `db_last_insert_id(PDO $pdo, ?string $sequence = null, array $options = []): string` | ID driver sebagai string. Pada MySQL, nilai native 0 memicu pembacaan ID sesi. Untuk ID statement yang pasti pada MySQL, isi output `generatedId`. |
 
 Contoh semua fungsi tersedia di [Example.php](Example.php). Angka affected rows mengikuti driver dan opsi koneksi. MySQL dapat melaporkan baris yang berubah atau baris yang cocok melalui konfigurasi `PDO::MYSQL_ATTR_FOUND_ROWS`. Untuk ID yang harus berasal dari satu statement, gunakan SQL custom seperti `INSERT … RETURNING id` pada PostgreSQL atau `OUTPUT INSERTED.id` pada SQL Server dan baca hasilnya melalui `db_scalar` atau `db_query`.
 
@@ -65,7 +65,7 @@ try {
 | Binary, BLOB, bytea | `new DbParam($bytes, PDO::PARAM_LOB)` atau stream baca |
 | Binding eksplisit | `new DbParam($value, PDO::PARAM_INT)` dan tipe di atas. Nilai harus sudah bertipe sesuai. |
 
-Named params menerima `'id'` atau `':id'` dan membutuhkan nama unik. Positional params menerima indeks berurutan mulai dari 0 atau 1. Gunakan satu gaya placeholder dalam satu statement. Untuk nilai yang sama di beberapa posisi, gunakan placeholder berbeda. Pencocokan placeholder pada SQL custom mengikuti parser PDO dan driver. Beberapa driver memperlakukan placeholder yang belum dibind sebagai NULL. Uji semua jalur SQL custom dengan driver aplikasi.
+Named params menerima `'id'` atau `':id'` dan membutuhkan nama unik setelah normalisasi. Positional params menerima indeks berurutan mulai dari 0 atau 1. Gunakan satu gaya placeholder dalam satu statement dan placeholder berbeda untuk nilai yang dipakai beberapa kali. SQL custom diteruskan utuh. Deteksi placeholder yang hilang atau berlebih di SQL mengikuti PDO. SQLite pada pengujian PHP 8.3 membaca placeholder yang belum dibind sebagai NULL. PDO PostgreSQL 8.3 pada pengujian juga menolak kombinasi token tertentu di dollar-quoted literal seperti parser native PDO. Gunakan binding eksplisit untuk NULL dan uji SQL custom pada versi driver aplikasi.
 
 ### Identifier dan whitelist
 
@@ -141,6 +141,8 @@ Untuk `db_update()` dan `db_delete()`, `allowMass` default `false`. WHERE kosong
 
 `db_count` menerima `columns`, `distinct`, `joins`, `groupBy`, dan `having`. Untuk COUNT dari proyeksi kompleks, beri setiap kolom keluaran nama yang unik dan beri alias pada agregat. COUNT menghitung hasil query utuh melalui subquery. LIMIT, OFFSET, dan ORDER BY ditangani oleh SELECT data.
 
+`db_exists` memakai `SELECT 1` atau `SELECT TOP (1) 1` pada proyeksi bawaan tanpa DISTINCT, GROUP BY, atau HAVING. Whitelist tabel, predicate, JOIN, dan ORDER BY tetap berlaku. Proyeksi eksplisit dan query kompleks dipertahankan agar agregasi, DISTINCT dengan OFFSET, dan alias ORDER BY memiliki semantik yang sama seperti V1.
+
 `db_paginate` menerima opsi SELECT selain `limit` dan `offset`. Susun ORDER BY deterministik dengan tie-breaker unik seperti primary key. Hasil memuat `data`, `page`, `pageSize`, `totalRecords`, `totalPages`, `hasNextPage`, dan `hasPreviousPage`. Hasil kosong dengan COUNT memiliki total halaman 0. Nomor di luar jangkauan tetap dipertahankan dan `data` kosong. Dengan COUNT, `hasPreviousPage` menandakan adanya halaman lebih awal saat total lebih dari 0. Tanpa COUNT, kedua total bernilai `null` dan `hasPreviousPage` mengikuti nomor halaman. COUNT dan SELECT adalah dua statement. Snapshot antar-statement mengikuti isolation level yang dipilih caller.
 
 ### Streaming dan statement lifecycle
@@ -169,7 +171,33 @@ $account = db_transaction($pdo, function (PDO $pdo): array {
 });
 ```
 
-Callback menerima PDO dan harus membiarkan helper menyelesaikan transaksi yang dibuka helper. Saat koneksi telah berada dalam transaksi, helper memakai savepoint. Jika callback melempar Throwable, scope transaksi di-rollback dan Throwable asli diteruskan. Jika cleanup juga gagal, `DbTransactionException::getPrevious()` menyimpan penyebab asli dan `cleanupError` menyimpan kegagalan cleanup. DDL yang melakukan implicit commit, tabel nontransaksional, dan SQL Server transaction state yang uncommittable berada di bawah aturan database.
+Callback menerima PDO dan harus menyerahkan pengelolaan scope kepada helper. SQLite, MySQL, dan PostgreSQL memakai savepoint penjaga sebelum commit dan savepoint scope sebelum rollback. SQL Server memakai identitas transaksi server serta `XACT_STATE()` dan memerlukan SQL Server 2016+ untuk pengelolaan transaksi helper. Pada scope milik caller, helper memakai savepoint. Commit atau rollback native di dalam callback bisa menyelesaikan transaksi lebih awal. Saat scope hilang atau terganti, helper menghentikan proses penyelesaian dan melaporkan error kepemilikan. Pemeriksaan savepoint yang gagal dapat membuat transaksi pengganti PostgreSQL masuk state failed. Caller perlu menuntaskan state tersebut sebelum memakai koneksi kembali.
+
+Jika callback melempar Throwable dan rollback terverifikasi, Throwable asli diteruskan. Jika cleanup gagal, `DbTransactionException::getPrevious()` menyimpan penyebab asli, `cleanupError` menyimpan penyebab cleanup, dan `outcome` membedakan `commitUnknown` dari `rollbackUnknown`. Perlakukan outcome tersebut sebagai kondisi rekonsiliasi sebelum retry. DDL implicit commit dan tabel nontransaksional tunduk pada aturan database. Callback native adalah kode tepercaya, termasuk kode yang dapat mengubah konfigurasi dan transaksi.
+
+### Warning dan generated ID MySQL
+
+Pada `pdo_mysql`, `db_insert`, `db_update`, `db_insert_batch`, dan prepared bulk default memakai `warningPolicy => 'ERROR'`. `db_execute` mengikuti PDO kecuali policy dipilih secara eksplisit. Diagnostik dibaca sesudah DML dan sebelum SQL atau logger lain. SELECT biasa tidak menambah statement diagnostik.
+
+| `warningPolicy` | Perilaku |
+|---|---|
+| `ERROR` | Melempar `DbWarningException` jika driver melaporkan warning atau note. Exception memuat `warningCount`. |
+| `LOG` | Membutuhkan `logger`. Event membawa `warningCount` tanpa pesan atau nilai, dan operasi tetap mengikuti hasil dari database. |
+| `IGNORE` | Menyerahkan warning kepada driver. Ini adalah default untuk SQL custom, dan opsi yang tersedia untuk driver non-MySQL. |
+
+Untuk single INSERT, UPDATE, atau SQL custom dengan ERROR, helper memakai savepoint ketika caller memiliki transaksi. Pada autocommit, warning bisa muncul setelah data tersimpan. Gunakan `atomicWarnings => true` untuk membuka transaksi sebelum satu mutasi, atau kelola scope transaksi melalui `db_transaction`. Pada batch/bulk, pengembalian data mengikuti mode ALL/BATCH/NONE. Gunakan engine dan SQL mode yang sesuai serta kolom dengan precision, scale, dan charset yang benar.
+
+```php
+$id = null;
+$affected = db_insert($mysqlPdo, 'customers', ['name' => 'Henry'], [
+    'warningPolicy' => 'ERROR',
+    'atomicWarnings' => true,
+], $id);
+```
+
+`$id` memuat ID asli dari driver untuk statement tersebut, termasuk ID yang disediakan eksplisit jika driver melaporkannya. Nilainya tetap `null` jika fungsi melempar exception. `db_last_insert_id` pada MySQL membaca `LAST_INSERT_ID()` jika nilai PDO sudah 0 setelah diagnostik atau statement lain. Nilai sesi tersebut dapat berasal dari INSERT sebelumnya dan bukan bukti bahwa suatu record sudah commit. Untuk PostgreSQL atau SQL Server, gunakan RETURNING atau OUTPUT saat ID perlu terikat pada statement.
+
+### Batch insert
 
 `db_insert_batch` membaca iterable satu kali. Setiap record harus memiliki himpunan kolom identik. Urutan key bebas. `batchSize` default 500 dan `batchBytes` default 4 MiB. Dialek, jumlah parameter, estimasi ukuran statement, dan batas 1.000 baris menurunkan ukuran batch apabila diperlukan. Ambang byte dihitung dari data yang sudah ditambahkan dan dapat dilewati oleh satu record besar. Gunakan `db_bulkCopy` untuk PDOStatement yang menjadi sumber transfer.
 
@@ -207,7 +235,7 @@ Sumber menerima array baris asosiatif, Iterator, Generator, atau PDOStatement. C
 | `AUTO` | Default memilih BATCH untuk memperoleh row count yang diverifikasi melalui PDO. |
 | `BATCH` | Multi-row INSERT terparameterisasi. Statement berukuran sama dapat dipakai ulang selama transfer. |
 | `PREPARED` | Satu prepared INSERT per baris, dengan satu statement yang dipakai ulang. Commit tetap mengikuti mode transaksi. |
-| `NATIVE` | PostgreSQL PDO COPY FROM STDIN, dipilih secara eksplisit. Ketersediaan API dicek sebelum transfer. PDO COPY mengembalikan boolean sehingga `rowsExecuted` dan `rowsCommitted` umumnya bernilai `null`. |
+| `NATIVE` | PostgreSQL PDO COPY FROM STDIN, dipilih secara eksplisit. Ukuran default 5.000 baris, dibatasi 10.000 baris dan target `batchBytes`. Pakai `batchSize` untuk mengatur frekuensi progres dan cancellation. PDO COPY mengembalikan boolean sehingga row count biasanya `null`. |
 
 | Opsi tambahan | Default dan perilaku |
 |---|---|
@@ -221,10 +249,11 @@ Cancel diperiksa sebelum membaca sumber dan setelah tiap batch. Return mencatat 
 | Field hasil | Arti |
 |---|---|
 | `status` | `completed`, `partiallyCompleted`, `cancelled`, atau `failed`. |
-| `transactionOutcome` | `committed`, `perBatch`, `pendingCallerCommit`, `rolledBack`, `rolledBackToSavepoint`, `unmanaged`, `pending`, atau `unknown`. |
+| `transactionOutcome` | `committed`, `perBatch`, `pendingCallerCommit`, `rolledBack`, `rolledBackToSavepoint`, `unmanaged`, `pending`, `commitUnknown`, atau `rollbackUnknown`. |
 | `rowsRead` dan `rowsAttempted` | Baris yang diterima dari sumber dan baris yang dikirim ke jalur eksekusi. Baris yang gagal binding atau prepare dapat masuk hitungan attempted. |
 | `rowsExecuted` dan `rowsCommitted` | Affected rows yang teramati, termasuk hasil statement yang kemudian bisa di-rollback, dan baris yang diketahui sudah commit. Committed tetap 0 saat ALL dikelola helper dan masih berjalan. `null` menandai commit atau row count yang belum diketahui. |
 | `rowsFailed`, `failedBatches`, `batchesProcessed`, `errors` | Gagal per baris bernilai `null` jika batch gagal setelah attempt dan hasil per baris tak diketahui. Error summary hanya berisi nomor batch dan SQLSTATE yang tersedia. |
+| `rowsRolledBack`, `rowsSkipped`, `rowsWithUnknownOutcome` | Baris terverifikasi yang ikut rollback, baris dari batch yang dilewati melalui continue-on-error, serta penghitung ketidakpastian. `null` menunjukkan jumlah yang belum dapat ditentukan. COPY native dapat memiliki outcome transaksi yang diketahui dengan jumlah baris yang tetap belum diketahui. |
 | `elapsedMs`, `rowsPerSecond`, `strategyUsed`, `transactionMode`, `totalRows` | Waktu monotonic, laju berdasarkan rowsExecuted, strategi, mode, dan total opsional. |
 
 Contoh pemulihan partial completion adalah merekonsiliasi primary key dan data tujuan memakai `rowsCommitted` serta error ringkasan sebelum aplikasi memutuskan apakah akan melanjutkan. Transfer dua database mengelola transaksi tujuan. Konsistensi snapshot sumber dikelola lewat koneksi sumber.
@@ -236,6 +265,8 @@ Contoh pemulihan partial completion adalah merekonsiliasi primary key dan data t
 | `InvalidArgumentException` atau `TypeError` | Opsi, tipe argumen, struktur kondisi, identifier, binding, atau kemampuan driver tidak kompatibel. |
 | `DbQueryException` | Tahap kegagalan ada pada `stage` dan SQLSTATE yang tersedia ada pada `sqlState`. PDOException asli dapat diakses melalui `getPrevious()` untuk diagnosis terbatas. |
 | `DbTransactionException` | Kegagalan asli dan cleanup transaction tersedia terpisah. |
+| `DbCursorException` | Kegagalan asli tersedia melalui `getPrevious()`. Kegagalan menutup cursor tersedia melalui `cleanupError`. |
+| `DbWarningException` | Diagnostik MySQL/MariaDB dilaporkan melalui jumlah warning dan tahap. |
 | `DbBulkCopyException` | Progres melalui `result`. Kegagalan penyebab tersedia melalui `getPrevious()`. |
 | Throwable callback | Callback transaksi meneruskan Throwable asli setelah cleanup berhasil. |
 
@@ -251,25 +282,28 @@ php BulkCopyExample.php
 php ProofOfConcept.php
 php QueryHelperTest.php
 php QueryHelperTest.php --markdown
+php QueryHelperTest.php --strict --require=sqlite,mysql,pgsql --json
 php Benchmark.php --runs=3 --markdown
 ```
 
 Aktifkan ekstensi `pdo_sqlite` untuk contoh default. Jika ekstensi sudah terpasang tetapi belum aktif pada CLI, jalankan misalnya `php -d extension=pdo_sqlite Example.php`. Untuk tes integrasi tambahan, gunakan database pengujian terisolasi. Atur `QH_TEST_MYSQL_DSN`, `QH_TEST_MARIADB_DSN`, `QH_TEST_PGSQL_DSN`, atau `QH_TEST_SQLSRV_DSN`, beserta `_USER` dan `_PASSWORD` pada prefix yang sama. Runner membuat fixture sintetis. Benchmark dan contoh bulk dapat memakai DSN PostgreSQL tersebut untuk transfer dari SQLite.
 
-Proof of concept memakai integer minor units, debit dan kredit dalam satu transaksi, rollback, riwayat, dan verifikasi arsip. Cakupannya demonstrasi eksekusi database untuk satu skenario finansial. Aturan pembukuan, otorisasi, rekonsiliasi, dan concurrency control adalah tanggung jawab aplikasi finansial.
+SQLite wajib secara default. `--strict` mewajibkan semua driver yang dicakup runner, sedangkan `--require=...` menetapkan driver yang wajib pada pelaksanaan tersebut. Exit code 0 menandai workload wajib lulus, 1 menandai failure, driver wajib absen, atau tak ada skenario yang lulus, dan 2 menandai argumen tidak valid. `--json` menghasilkan satu objek JSON per baris pada runner pengujian.
+
+Proof of concept mendemonstrasikan integer minor units, penyimpanan desimal eksak sebagai teks, penolakan saldo kurang dan referensi ganda, rollback nested, rekonsiliasi, serta penulisan dari dua koneksi SQLite yang bersaing. Cakupannya fixture finansial kecil. Aturan pembukuan, otorisasi, rekonsiliasi operasional, dan concurrency control produksi berada di aplikasi.
 
 ## Arsitektur dan troubleshooting
 
-Public API membangun context per operasi. Dialek mengatur quoting, batas, dan pagination. Builder menyusun SQL dan kondisi dengan parameter unik per statement. Execution engine menyiapkan, mengikat, menjalankan, dan mengelola cursor. Transaction scope mengelola commit/rollback dan savepoint. Bulk orchestrator membaca sumber, memetakan kolom, dan mengirim chunk ke batch writer atau COPY. Statement reuse terbatas pada satu operasi batch. Weak references melacak asal statement/generator yang masih hidup untuk pemeriksaan konflik koneksi.
+Public API membangun context per operasi dan membaca pengaturan PDO yang dapat berubah. Dialek mengatur quoting, batas, dan pagination. Builder menyusun SQL dan kondisi dengan parameter unik per statement. Prepared batch memakai bind posisi dan memakai ulang statement sepanjang satu operasi. Bulk orchestrator memetakan, membatasi, dan mengirim chunk. Weak references melacak asal statement/generator selagi objek hidup. Pengujian lifecycle memverifikasi bahwa koneksi, cursor, dan generator yang dilepas dapat dikumpulkan. Stream LOB yang diberikan caller tetap milik caller.
 
 | Gejala | Pemeriksaan |
 |---|---|
 | `could not find driver` | Jalankan `php --ini` dan `php -m`. Aktifkan ekstensi driver pada konfigurasi CLI yang sedang digunakan. |
 | JOIN gagal atau paging tidak stabil | Periksa dukungan join, sintaks alias, kolom keluaran unik pada COUNT kompleks, serta tie-breaker yang unik. |
 | Query gagal pada cursor aktif | Tutup cursor atau lepaskan generator. Untuk bulk dari database, gunakan koneksi sumber dan tujuan terpisah. |
-| `insert warning check` pada bulk atau batch MySQL | Periksa skema tujuan dan input di lingkungan aman. Truncation, rounding dengan diagnostic server, atau warning lain menghentikan batch. |
+| `insert warning check` atau `mutation warning check` | Rekonsiliasi perubahan jika autocommit aktif. Periksa input, kolom tujuan, dan warning policy. Gunakan diagnosis driver hanya di lingkungan aman. |
 | `insert row count verification` | Periksa trigger, policy, aturan conflict, dan dukungan rowCount driver. Pada SQL Server periksa `NOCOUNT`. |
 | Data desimal berubah | Periksa tipe dari koneksi sumber, precision dan scale kolom tujuan, serta binding string. SQLite menggunakan TEXT atau integer minor units untuk angka yang harus eksak. |
 | `transaction cleanup` | Periksa kedua penyebab internal dan state koneksi. Pada state tidak diketahui, rekonsiliasi sebelum mengulang tulisan. |
 
-[Hasil test](TEST_REPORT.md) · [Benchmark](BENCHMARK_REPORT.md) · [Kompatibilitas](COMPATIBILITY.md) · [Batasan](LIMITATIONS.md)
+[Perubahan V2](CHANGELOG.md) · [Audit](AUDIT_REMEDIATION.md) · [Regresi](REGRESSION_REPORT.md) · [Hasil test](TEST_REPORT.md) · [Benchmark](BENCHMARK_REPORT.md) · [Perbandingan performa](PERFORMANCE_COMPARISON.md) · [Kompatibilitas](COMPATIBILITY.md) · [Batasan](LIMITATIONS.md)

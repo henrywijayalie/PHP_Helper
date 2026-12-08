@@ -45,7 +45,10 @@ $roleStats = db_select($db, 'users', [], [
 $first = db_select_one($db, 'users', ['id' => (int) $userId]);
 $found = null;
 $nullable = db_scalar($db, 'SELECT disabled_at FROM users WHERE id = ?', [(int) $userId], $found);
-$exists = db_exists($db, 'users', ['id' => (int) $userId]);
+$exists = db_exists($db, 'users', ['id' => (int) $userId], [
+    'tableWhitelist' => ['users'],
+    'columnWhitelist' => ['id'],
+]);
 $total = db_count($db, 'users');
 $page = db_paginate($db, 'users', [], 1, 2, ['orderBy' => [['name', 'ASC'], 'id']]);
 

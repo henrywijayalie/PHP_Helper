@@ -31,6 +31,7 @@ function pocTransfer(PDO $db, int $from, int $to, int $amount, int $transferId):
         if ($credited !== 1) {
             throw new DomainException('Credit account unavailable or balance limit exceeded.');
         }
+        db_insert($db, 'TransferReferences', ['id' => $transferId]);
         db_insert_batch($db, 'Transactions', [
             ['transfer_id' => $transferId, 'account_id' => $from, 'amount_minor' => -$amount],
             ['transfer_id' => $transferId, 'account_id' => $to, 'amount_minor' => $amount],
@@ -47,6 +48,46 @@ function pocArchive(PDO $source, PDO $destination): array
     ]);
 }
 
+function pocContendedDebit(): bool
+{
+    $path = tempnam(sys_get_temp_dir(), 'qh_poc_');
+    if ($path === false) {
+        throw new RuntimeException('Could not create the isolated concurrency fixture.');
+    }
+    $writer = $contender = null;
+    try {
+        $writer = new PDO('sqlite:' . $path);
+        $contender = new PDO('sqlite:' . $path);
+        $contender->exec('PRAGMA busy_timeout = 0');
+        db_execute($writer, 'CREATE TABLE wallet (id INTEGER PRIMARY KEY, balance_minor INTEGER NOT NULL)');
+        db_insert($writer, 'wallet', ['id' => 1, 'balance_minor' => 100]);
+        $busy = false;
+        db_transaction($writer, static function (PDO $writer) use ($contender, &$busy): void {
+            pocVerify(db_execute($writer, 'UPDATE wallet SET balance_minor = balance_minor - ? WHERE id = ?', [80, 1]) === 1, 'first debit');
+            try {
+                db_transaction($contender, static fn (PDO $second) => db_execute(
+                    $second,
+                    'UPDATE wallet SET balance_minor = balance_minor - ? WHERE id = ? AND balance_minor >= ?',
+                    [80, 1, 80],
+                ));
+            } catch (DbQueryException $error) {
+                $driverError = $error->getPrevious();
+                $busy = $driverError instanceof PDOException && (int) ($driverError->errorInfo[1] ?? 0) === 5;
+            }
+            pocVerify($busy && !$contender->inTransaction(), 'contended writer cleanup');
+        });
+        $after = db_transaction($contender, static fn (PDO $second) => db_execute(
+            $second,
+            'UPDATE wallet SET balance_minor = balance_minor - ? WHERE id = ? AND balance_minor >= ?',
+            [80, 1, 80],
+        ));
+        return $busy && $after === 0 && (int) db_scalar($writer, 'SELECT balance_minor FROM wallet') === 20;
+    } finally {
+        $contender = $writer = null;
+        unlink($path);
+    }
+}
+
 $settings = [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION];
 $db = new PDO('sqlite::memory:', options: $settings);
 $archive = new PDO('sqlite::memory:', options: $settings);
@@ -57,9 +98,10 @@ db_execute($db, 'CREATE TABLE Accounts (
     customer_id INTEGER NOT NULL REFERENCES Customers(id),
     balance_minor INTEGER NOT NULL CHECK (balance_minor >= 0 AND typeof(balance_minor) = \'integer\')
 )');
+db_execute($db, 'CREATE TABLE TransferReferences (id INTEGER PRIMARY KEY)');
 db_execute($db, 'CREATE TABLE Transactions (
     id INTEGER PRIMARY KEY,
-    transfer_id INTEGER NOT NULL,
+    transfer_id INTEGER NOT NULL REFERENCES TransferReferences(id),
     account_id INTEGER NOT NULL REFERENCES Accounts(id),
     amount_minor INTEGER NOT NULL CHECK (amount_minor <> 0),
     UNIQUE (transfer_id, account_id)
@@ -82,19 +124,46 @@ pocVerify((int) $account['balance_minor'] === 50000, 'account lookup by customer
 pocTransfer($db, 1, 2, 12550, 1001);
 $balanceBeforeFailure = db_select($db, 'Accounts', [], ['orderBy' => ['id']]);
 $failed = false;
-try {
-    pocTransfer($db, 1, 99, 200, 1002);
-} catch (DomainException) {
-    $failed = true;
-}
+db_transaction($db, static function (PDO $db) use (&$failed): void {
+    try {
+        pocTransfer($db, 1, 99, 200, 1002);
+    } catch (DomainException) {
+        $failed = true;
+    }
+    pocVerify($db->inTransaction(), 'caller scope remains active after nested rollback');
+});
 pocVerify($failed && db_select($db, 'Accounts', [], ['orderBy' => ['id']]) === $balanceBeforeFailure, 'rollback after debit');
 pocVerify(db_count($db, 'Transactions') === 2 && !$db->inTransaction(), 'rollback left no history or active transaction');
 
+$insufficient = false;
+try {
+    pocTransfer($db, 1, 2, 100000, 1003);
+} catch (DomainException) {
+    $insufficient = true;
+}
+$duplicate = false;
+try {
+    pocTransfer($db, 1, 2, 200, 1001);
+} catch (DbQueryException $error) {
+    $duplicate = str_starts_with($error->sqlState ?? '', '23');
+}
+pocVerify($insufficient && $duplicate && db_count($db, 'Transactions') === 2, 'insufficient balance and duplicate reference');
+pocVerify(db_select($db, 'Accounts', [], ['orderBy' => ['id']]) === $balanceBeforeFailure, 'rejected debit reconciliation');
+pocVerify((int) db_scalar($db, 'SELECT SUM(balance_minor) FROM Accounts') === 60000, 'ledger conservation');
+
+$decimal = '9007199254740993123456789.000100';
+db_execute($db, 'CREATE TABLE PrecisionFixture (amount_text TEXT NOT NULL)');
+db_insert($db, 'PrecisionFixture', ['amount_text' => new DbParam($decimal, PDO::PARAM_STR)]);
+pocVerify(db_scalar($db, 'SELECT amount_text FROM PrecisionFixture') === $decimal, 'exact decimal text');
+
 // Import an already settled pair of historical entries without posting account balances a second time.
-db_insert_batch($db, 'Transactions', [
-    ['transfer_id' => 901, 'account_id' => 1, 'amount_minor' => -100],
-    ['transfer_id' => 901, 'account_id' => 2, 'amount_minor' => 100],
-]);
+db_transaction($db, static function (PDO $db): void {
+    db_insert($db, 'TransferReferences', ['id' => 901]);
+    db_insert_batch($db, 'Transactions', [
+        ['transfer_id' => 901, 'account_id' => 1, 'amount_minor' => -100],
+        ['transfer_id' => 901, 'account_id' => 2, 'amount_minor' => 100],
+    ]);
+});
 $history = db_paginate($db, 'Transactions', ['account_id' => 1], 1, 1, ['orderBy' => [['id', 'DESC']]]);
 $streamed = 0;
 foreach (db_stream($db, 'SELECT id FROM Transactions ORDER BY id') as $entry) {
@@ -125,6 +194,8 @@ try {
     $identifierRejected = true;
 }
 pocVerify($identifierRejected && db_count($db, 'Customers') === 2, 'identifier rejection in isolated fixture');
+$contended = pocContendedDebit();
+pocVerify($contended, 'two-connection concurrent debit boundary');
 
 echo json_encode([
     'status' => 'PASS',
@@ -135,4 +206,8 @@ echo json_encode([
     'creditTotalMinorUnits' => $creditTotal,
     'rollbackVerified' => $failed,
     'identifierRejected' => $identifierRejected,
+    'insufficientBalanceRejected' => $insufficient,
+    'duplicateReferenceRejected' => $duplicate,
+    'decimalTextPreserved' => true,
+    'concurrentDebitVerified' => $contended,
 ], JSON_PRETTY_PRINT | JSON_THROW_ON_ERROR), PHP_EOL;

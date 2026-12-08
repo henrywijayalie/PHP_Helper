@@ -327,7 +327,14 @@ function qhSafeError(Throwable $error): array
     return $chain;
 }
 
-function qhRecord(string $driver, string $version, string $scenario, mixed $expected, ?callable $action): array
+function qhRecord(
+    string $driver,
+    string $version,
+    string $scenario,
+    mixed $expected,
+    ?callable $action,
+    string $kind = 'integration',
+): array
 {
     $status = 'NOT TESTED';
     $actual = 'driver or isolated test DSN unavailable';
@@ -340,7 +347,11 @@ function qhRecord(string $driver, string $version, string $scenario, mixed $expe
             $status = 'FAIL';
         }
     }
-    return compact('driver', 'version', 'scenario', 'expected', 'actual', 'status') + ['php' => PHP_VERSION];
+    preg_match('/\A(V2-[A-Z0-9-]+) /', $scenario, $id);
+    return compact('driver', 'version', 'scenario', 'expected', 'actual', 'status', 'kind') + [
+        'id' => $id[1] ?? 'V1-' . strtoupper(substr(hash('sha256', $scenario), 0, 8)),
+        'php' => PHP_VERSION,
+    ];
 }
 
 function qhRun(): array
@@ -364,6 +375,9 @@ function qhRun(): array
             $results[] = qhRecord($driver, $version, $scenario, $expected, fn () => qhFixture($connect, $test));
         }
         foreach (qhSuiteExtras($driver, $connect) as $scenario => [$expected, $test]) {
+            $results[] = qhRecord($driver, $version, $scenario, $expected, $test);
+        }
+        foreach (qhV2Scenarios($driver, $connect) as $scenario => [$expected, $test]) {
             $results[] = qhRecord($driver, $version, $scenario, $expected, $test);
         }
     }
@@ -401,20 +415,540 @@ function qhRun(): array
         $version = $destination === null ? '-' : (string) $destination()->getAttribute(PDO::ATTR_SERVER_VERSION);
         $results[] = qhRecord($driver, $version, $scenario, [2, true, '00ff', true, 112], $action);
     }
+    foreach (qhV2Faults() as $scenario => [$expected, $test]) {
+        $results[] = qhRecord('sqlite', 'fault fixture', $scenario, $expected, isset($connections['sqlite']) ? $test : null, 'fault injection');
+    }
     return $results;
 }
 
+function qhV2Scenarios(string $driver, callable $connect): array
+{
+    $scenarios = [
+        'V2-C001-1 Commit and restart preserve replacement transaction ownership' => [
+            [true, 'rollbackUnknown', ['transaction ownership'], [1]],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $error = qhExpectException(DbTransactionException::class, fn () => db_transaction(
+                    $pdo,
+                    static function (PDO $pdo) use ($table): int {
+                        db_insert($pdo, $table, ['id' => 1]);
+                        $pdo->commit();
+                        $pdo->beginTransaction();
+                        db_insert($pdo, $table, ['id' => 2]);
+                        return 42;
+                    },
+                ));
+                $active = $pdo->inTransaction();
+                $pdo->rollBack();
+                return [$active, $error->outcome, [$error->getPrevious()->stage], qhIds(db_select($pdo, $table))];
+            }),
+        ],
+        'V2-C001-2 Rollback and restart with an original Throwable' => [
+            [true, true, 0],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $original = new DomainException('fixture intent');
+                $error = qhExpectException(DbTransactionException::class, fn () => db_transaction(
+                    $pdo,
+                    static function (PDO $pdo) use ($table, $original): void {
+                        db_insert($pdo, $table, ['id' => 1]);
+                        $pdo->rollBack();
+                        $pdo->beginTransaction();
+                        db_insert($pdo, $table, ['id' => 2]);
+                        throw $original;
+                    },
+                ));
+                $active = $pdo->inTransaction();
+                $pdo->rollBack();
+                return [$active, $original === $error->getPrevious(), db_count($pdo, $table)];
+            }),
+        ],
+        'V2-C001-3 Nested scope replacement and unexpected rollback' => [
+            [true, true, [1]],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $pdo->beginTransaction();
+                db_insert($pdo, $table, ['id' => 1]);
+                $nested = qhExpectException(DbTransactionException::class, fn () => db_transaction(
+                    $pdo,
+                    static function (PDO $pdo) use ($table): void {
+                        $pdo->commit();
+                        $pdo->beginTransaction();
+                        db_insert($pdo, $table, ['id' => 2]);
+                    },
+                ));
+                $retained = $pdo->inTransaction() && $nested->getPrevious()->stage === 'transaction ownership';
+                $pdo->rollBack();
+                $rolled = qhExpectException(DbTransactionException::class, fn () => db_transaction(
+                    $pdo,
+                    static fn (PDO $pdo) => $pdo->rollBack(),
+                ));
+                return [$retained, !$pdo->inTransaction() && $rolled->outcome === 'rollbackUnknown', qhIds(db_select($pdo, $table))];
+            }),
+        ],
+        'V2-C003-1 EXISTS uses constant with allowlists and preserves DISTINCT offset and grouped HAVING' => [
+            [true, false, true, true],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                qhSeed($pdo, $table);
+                $allowed = ['tableWhitelist' => [$table], 'columnWhitelist' => ['id']];
+                $first = db_exists($pdo, $table, ['id' => 1], $allowed);
+                $distinct = db_exists($pdo, $table, [], [
+                    'columns' => ['category'], 'distinct' => true, 'offset' => 2, 'orderBy' => ['category'],
+                ]);
+                $group = db_exists($pdo, $table, [], [
+                    'columns' => ['category'], 'groupBy' => ['category'], 'having' => [new DbRaw('COUNT(*)'), '>', 1],
+                ]);
+                $join = db_exists($pdo, [$table, 'l'], ['l.id' => 4], [
+                    'tableWhitelist' => [$table], 'columnWhitelist' => ['l.id', 'r.id'],
+                    'joins' => [['INNER', [$table, 'r'], ['l.id', '=', new DbColumn('r.id')]]],
+                ]);
+                return [$first, $distinct, $group, $join];
+            }),
+        ],
+        'V2-C004-1 Custom SQL literals and comments retain tokens and PDO rejects excess parameters' => [
+            [':literal ?', 14, true, true],
+            static function () use ($connect): array {
+                $pdo = $connect();
+                $literal = db_scalar($pdo, "SELECT ':literal ?' /* :comment ? */");
+                $cast = qhDriver($pdo) === 'mysql' ? 'SIGNED' : 'INTEGER';
+                $bound = (int) db_scalar($pdo, "SELECT CAST(? AS $cast) + CAST(? AS $cast)", [2 => 9, 1 => 5]);
+                $error = qhExpectException(DbQueryException::class, fn () => db_scalar($pdo, 'SELECT ?', [1, 2]));
+                $malformed = qhExpectException(InvalidArgumentException::class, fn () => db_scalar($pdo, 'SELECT ?', [-1 => 2]));
+                return [$literal, $bound, $error instanceof DbQueryException, $malformed instanceof InvalidArgumentException];
+            },
+        ],
+        'V2-SEC-1 Malformed identifiers, qualification and wildcard restrictions, large payload and invalid types' => [
+            [8, 6, true, 1],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $bad = ["wrong\0name", "wrong\tname", "wrong\xff", '名前', str_repeat('x', 150),
+                    'name..id', 'name;', 'name space'];
+                foreach ($bad as $name) {
+                    qhExpectException(InvalidArgumentException::class, fn () => db_select($pdo, $table, [], ['columns' => [$name]]));
+                }
+                $options = ['tableWhitelist' => [$table], 'columnWhitelist' => ['id']];
+                $tests = [
+                    fn () => db_select($pdo, [$table, 'a'], ['a.id' => 1], ['columns' => ['id']] + $options),
+                    fn () => db_select($pdo, $table, [], ['columns' => ['a.*']] + $options),
+                    fn () => db_select($pdo, 'other.' . $table, [], $options),
+                    fn () => db_select($pdo, $table, ['OR', array_fill(0, 4096, ['id' => 1])]),
+                    fn () => db_query($pdo, 'SELECT ?', [INF]),
+                    fn () => db_query($pdo, 'SELECT ?', [new DbParam(1, PDO::PARAM_BOOL)]),
+                ];
+                foreach ($tests as $test) {
+                    qhExpectException(InvalidArgumentException::class, $test);
+                }
+                $payload = str_repeat("\0\xff", qhDriver($pdo) === 'mysql' ? 32767 : 65536);
+                db_insert($pdo, $table, ['id' => 1, 'payload' => new DbParam($payload, PDO::PARAM_LOB)]);
+                $row = db_select_one($pdo, $table, ['id' => 1]);
+                return [count($bad), count($tests), qhBinary($row['payload']) === $payload, db_count($pdo, $table)];
+            }),
+        ],
+        'V2-BULK-1 Pre-read and final cancellation and source-generator exception' => [
+            [0, 'cancelled', 0, 'cancelled', 2, 2, 'rolledBack', 1, 0],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $read = 0;
+                $source = (static function () use (&$read): Generator {
+                    ++$read;
+                    yield ['id' => 1];
+                })();
+                $early = db_bulkCopy($pdo, $table, $source, ['cancel' => static fn () => true]);
+                $late = db_bulkCopy($pdo, $table, qhSequence(2), [
+                    'batchSize' => 1, 'cancel' => static fn (array $result): bool => $result['batchesProcessed'] === 2,
+                ]);
+                $broken = (static function (): Generator {
+                    yield ['id' => 1];
+                    throw new DomainException('fixture interruption');
+                })();
+                $error = qhExpectException(DbBulkCopyException::class, fn () => db_bulkCopy($pdo, $table, $broken, ['batchSize' => 1]));
+                return [$read, $early['status'], $early['rowsAttempted'], $late['status'], $late['rowsExecuted'],
+                    $late['rowsRolledBack'], $error->result['transactionOutcome'], $error->result['rowsRolledBack'], db_count($pdo, $table)];
+            }),
+        ],
+        'V2-BULK-2 Case-sensitive mapping, transform failure and caller-owned LOB lifetime' => [
+            [true, 'rolledBack', 1, true, 1],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $error = qhExpectException(DbBulkCopyException::class, fn () => db_bulkCopy(
+                    $pdo,
+                    $table,
+                    [['ID' => 1]],
+                    ['columnMapping' => ['id' => 'id']],
+                ));
+                $failed = qhExpectException(DbBulkCopyException::class, fn () => db_bulkCopy($pdo, $table, qhSequence(2), [
+                    'batchSize' => 1,
+                    'transform' => static fn (array $row, int $n) => $n === 1 ? $row : throw new DomainException('fixture failure'),
+                ]));
+                $stream = fopen('php://temp', 'w+b');
+                try {
+                    fwrite($stream, "fixture\x00");
+                    rewind($stream);
+                    $result = db_bulkCopy($pdo, $table, [['id' => 1, 'payload' => $stream, 'extra' => 'ignored by mapping']], [
+                        'columnMapping' => ['id' => 'id', 'payload' => 'payload'],
+                    ]);
+                    return [$error->getPrevious() instanceof InvalidArgumentException, $failed->result['transactionOutcome'],
+                        $failed->result['rowsRolledBack'], is_resource($stream), $result['rowsCommitted']];
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            }),
+        ],
+    ];
+    if ($driver === 'sqlite') {
+        $scenarios['V2-C004-2 SQLite native unbound parameter and portable explicit NULL'] = [
+            [null, true, null, true],
+            static function () use ($connect): array {
+                $pdo = $connect();
+                $unbound = db_scalar($pdo, 'SELECT :unbound', found: $native);
+                $bound = db_scalar($pdo, 'SELECT :bound', ['bound' => new DbParam(null, PDO::PARAM_NULL)], $explicit);
+                return [$unbound, $native, $bound, $explicit];
+            },
+        ];
+        $scenarios['V2-RES-1 Repeated PDO, statement and abandoned generator are collectable'] = [
+            [true, true],
+            static function () use ($connect): array {
+                $references = [];
+                for ($i = 0; $i < 64; ++$i) {
+                    $db = $connect();
+                    $stmt = db_query($db, 'SELECT 1');
+                    $gen = db_stream($db, 'SELECT 1');
+                    $gen->current();
+                    $references[] = [WeakReference::create($db), WeakReference::create($stmt), WeakReference::create($gen)];
+                    $stmt->closeCursor();
+                    unset($gen, $stmt, $db);
+                }
+                gc_collect_cycles();
+                foreach ($references as [$db, $stmt, $gen]) {
+                    qhSame([null, null, null], [$db->get(), $stmt->get(), $gen->get()]);
+                }
+                return [count($references) === 64, true];
+            },
+        ];
+    }
+    if (in_array($driver, ['mysql', 'mariadb'], true)) {
+        $scenarios['V2-C001-4 Implicit DDL commit and replacement scope detection'] = [
+            [true, true, [1]],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $ddl = 'qh_ddl_' . bin2hex(random_bytes(6));
+                try {
+                    qhExpectException(DbTransactionException::class, fn () => db_transaction(
+                        $pdo,
+                        static function (PDO $pdo) use ($table, $ddl): void {
+                            db_insert($pdo, $table, ['id' => 1]);
+                            $pdo->exec("CREATE TABLE $ddl (id INT)");
+                            $pdo->beginTransaction();
+                            db_insert($pdo, $table, ['id' => 2]);
+                        },
+                    ));
+                    $active = $pdo->inTransaction();
+                    $pdo->rollBack();
+                    return [$active, !$pdo->inTransaction(), qhIds(db_select($pdo, $table))];
+                } finally {
+                    $pdo->exec("DROP TABLE IF EXISTS $ddl");
+                }
+            }),
+        ];
+        $scenarios['V2-C002-1 ERROR atomic single insert and caller savepoint UPDATE; LOG and IGNORE'] = [
+            [true, true, 1, 'ok', 'to', 'to', 3, false],
+            static function () use ($connect): array {
+                $pdo = $connect();
+                $pdo->exec("SET SESSION sql_mode = ''");
+                $pdo->exec('CREATE TEMPORARY TABLE qh_warn (id INT PRIMARY KEY, val VARCHAR(2)) ENGINE=InnoDB');
+                $insert = qhExpectException(DbWarningException::class, fn () => db_insert(
+                    $pdo,
+                    'qh_warn',
+                    ['id' => 1, 'val' => 'too long'],
+                    ['atomicWarnings' => true],
+                ));
+                qhSame(0, db_count($pdo, 'qh_warn'));
+                $pdo->beginTransaction();
+                db_insert($pdo, 'qh_warn', ['id' => 1, 'val' => 'ok']);
+                $update = qhExpectException(DbWarningException::class, fn () => db_update(
+                    $pdo,
+                    'qh_warn',
+                    ['val' => 'too long'],
+                    ['id' => 1],
+                ));
+                qhSame(true, $pdo->inTransaction());
+                $pdo->commit();
+                $warnings = 0;
+                $containsValue = false;
+                db_insert($pdo, 'qh_warn', ['id' => 2, 'val' => 'too long'], [
+                    'warningPolicy' => 'LOG',
+                    'logger' => static function (array $event) use (&$warnings, &$containsValue): void {
+                        $warnings += $event['warningCount'] ?? 0;
+                        $containsValue = $containsValue || str_contains(json_encode($event, JSON_THROW_ON_ERROR), 'too long');
+                    },
+                ]);
+                db_insert($pdo, 'qh_warn', ['id' => 3, 'val' => 'too long'], ['warningPolicy' => 'IGNORE']);
+                $values = array_column(db_select($pdo, 'qh_warn', [], ['orderBy' => ['id']]), 'val');
+                return [$insert->warningCount > 0, $update->warningCount > 0, $warnings, ...$values, db_count($pdo, 'qh_warn'),
+                    $containsValue];
+            },
+        ];
+        $scenarios['V2-C002-2 Explicit custom warning control and statement-scoped insert ID'] = [
+            ['1', '40', true, 'ok', 'to', 3],
+            static function () use ($connect): array {
+                $pdo = $connect();
+                $pdo->exec("SET SESSION sql_mode = ''");
+                $pdo->exec('CREATE TEMPORARY TABLE qh_warn_id (id INT PRIMARY KEY AUTO_INCREMENT, val VARCHAR(2)) ENGINE=InnoDB');
+                $first = $explicit = null;
+                db_insert($pdo, 'qh_warn_id', ['val' => 'ok'], ['atomicWarnings' => true], $first);
+                db_insert($pdo, 'qh_warn_id', ['id' => 40, 'val' => 'ok'], generatedId: $explicit);
+                $error = qhExpectException(DbWarningException::class, fn () => db_execute(
+                    $pdo,
+                    'UPDATE qh_warn_id SET val = ? WHERE id = 1',
+                    ['too long'],
+                    ['warningPolicy' => 'ERROR', 'atomicWarnings' => true],
+                ));
+                db_execute($pdo, 'INSERT INTO qh_warn_id (id, val) VALUES (?, ?)', [41, 'too long']);
+                return [$first, $explicit, $error->warningCount > 0, db_select_one($pdo, 'qh_warn_id', ['id' => 1])['val'],
+                    db_select_one($pdo, 'qh_warn_id', ['id' => 41])['val'], db_count($pdo, 'qh_warn_id')];
+            },
+        ];
+    }
+    if ($driver === 'pgsql') {
+        $scenarios['V2-C004-3 PostgreSQL dollar quotes, casts, JSON operator escaping and missing parameters'] = [
+            ['quoted text', true, 1, true],
+            static function () use ($connect): array {
+                $pdo = $connect();
+                $literal = db_scalar($pdo, 'SELECT $text$quoted text$text$');
+                $sql = 'SELECT $text$:in_quote ?$text$';
+                try {
+                    $stmt = $pdo->prepare($sql);
+                    $stmt->execute();
+                    $native = $stmt->fetchColumn();
+                    $stmt->closeCursor();
+                    $same = $native === db_scalar($pdo, $sql);
+                } catch (PDOException $nativeError) {
+                    $wrapped = qhExpectException(DbQueryException::class, fn () => db_scalar($pdo, $sql));
+                    $same = $wrapped->sqlState === ($nativeError->errorInfo[0] ?? $nativeError->getCode());
+                }
+                $exists = db_scalar($pdo, 'SELECT CASE WHEN :json::jsonb ?? :name THEN 1 ELSE 0 END', ['json' => '{"name":1}', 'name' => 'name']);
+                $error = qhExpectException(DbQueryException::class, fn () => db_scalar($pdo, 'SELECT :id::int'));
+                return [$literal, $same, (int) $exists, $error instanceof DbQueryException];
+            },
+        ];
+        $scenarios['V2-PG-1 RETURNING, explicit identity and native COPY escape and chunk paths'] = [
+            [1, 'NATIVE', null, 2, true],
+            static function () use ($connect): array {
+                $pdo = $connect();
+                $pdo->exec('CREATE TEMP TABLE qh_identity_v2 (id INTEGER GENERATED ALWAYS AS IDENTITY PRIMARY KEY, val TEXT)');
+                $id = db_scalar($pdo, 'INSERT INTO qh_identity_v2 (val) VALUES (?) RETURNING id', ['first']);
+                $value = "\\.\r\n\t你好";
+                $copy = db_bulkCopy($pdo, 'qh_identity_v2', [['id' => 9, 'val' => $value]], ['strategy' => 'NATIVE']);
+                return [(int) $id, $copy['strategyUsed'], $copy['rowsCommitted'], db_count($pdo, 'qh_identity_v2'),
+                    db_select_one($pdo, 'qh_identity_v2', ['id' => 9])['val'] === $value];
+            },
+        ];
+    }
+    if ($driver === 'sqlsrv') {
+        $scenarios['V2-SQLSRV-1 OUTPUT, NVARCHAR, VARBINARY, exact DECIMAL/BIGINT and multi-row cap'] = [
+            [1, '你好', '00ff', '9007199254740993123.000100', '9223372036854775807', 1001, 1001],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $name = $table . '_typed';
+                $pdo->exec("CREATE TABLE [$name] ([id] BIGINT IDENTITY PRIMARY KEY, [name] NVARCHAR(25),
+                    [bytes] VARBINARY(MAX), [amount] DECIMAL(30,6), [large] BIGINT)");
+                try {
+                    $id = db_scalar($pdo, "INSERT INTO [$name] ([name], [amount], [large]) OUTPUT INSERTED.id VALUES (?, ?, ?)", [
+                        '你好', '9007199254740993123.000100', '9223372036854775807',
+                    ]);
+                    db_update($pdo, $name, ['bytes' => new DbParam("\0\xff", PDO::PARAM_LOB)], ['id' => (int) $id]);
+                    $row = db_select_one($pdo, $name, ['id' => (int) $id]);
+                    $batch = db_insert_batch($pdo, $table, qhSequence(1001), ['batchSize' => 1500]);
+                    return [(int) $id, $row['name'], bin2hex(qhBinary($row['bytes'])), (string) $row['amount'],
+                        (string) $row['large'], $batch, db_count($pdo, $table)];
+                } finally {
+                    $pdo->exec("DROP TABLE [$name]");
+                }
+            }),
+        ];
+        $scenarios['V2-SQLSRV-2 XACT_ABORT preserves caller ownership of uncommittable transaction'] = [
+            [-1, true, 0],
+            static fn () => qhFixture($connect, static function (PDO $pdo, string $table): array {
+                $pdo->exec('SET XACT_ABORT ON');
+                $pdo->beginTransaction();
+                try {
+                    db_insert($pdo, $table, ['id' => 1]);
+                    qhExpectException(DbTransactionException::class, fn () => db_transaction(
+                        $pdo,
+                        static fn () => db_insert($pdo, $table, ['id' => 1]),
+                    ));
+                    $state = (int) db_scalar($pdo, 'SELECT XACT_STATE()');
+                    $active = $pdo->inTransaction();
+                } finally {
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                    $pdo->exec('SET XACT_ABORT OFF');
+                }
+                return [$state, $active, db_count($pdo, $table)];
+            }),
+        ];
+    }
+    return $scenarios;
+}
+
+function qhV2Faults(): array
+{
+    return [
+        'V2-FAULT-1 Begin false and commit false without losing original scope' => [
+            ['begin transaction', 'commit', true, 0],
+            static function (): array {
+                $pdo = new class ('sqlite::memory:') extends PDO {
+                    public string $fault = 'begin';
+
+                    public function beginTransaction(): bool
+                    {
+                        return $this->fault === 'begin' ? false : parent::beginTransaction();
+                    }
+
+                    public function commit(): bool
+                    {
+                        return $this->fault === 'commit' ? false : parent::commit();
+                    }
+                };
+                $begin = qhExpectException(DbQueryException::class, fn () => db_transaction($pdo, static fn () => throw new LogicException()));
+                $pdo->fault = 'commit';
+                $pdo->exec('CREATE TABLE fixture (id INT PRIMARY KEY)');
+                $commit = qhExpectException(DbQueryException::class, fn () => db_transaction(
+                    $pdo,
+                    static fn () => db_insert($pdo, 'fixture', ['id' => 1]),
+                ));
+                return [$begin->stage, $commit->stage, !$pdo->inTransaction(), db_count($pdo, 'fixture')];
+            },
+        ],
+        'V2-FAULT-2 Commit acknowledgement lost and rollback failure retain bulk outcomes' => [
+            ['commitUnknown', null, 'commit', 'rollbackUnknown', null, 'rollback'],
+            static function (): array {
+                $pdo = new class ('sqlite::memory:') extends PDO {
+                    public string $fault = 'commit';
+
+                    public function commit(): bool
+                    {
+                        if ($this->fault === 'commit') {
+                            parent::commit();
+                            throw new PDOException('fixture connection interrupted');
+                        }
+                        return parent::commit();
+                    }
+
+                    public function rollBack(): bool
+                    {
+                        return $this->fault === 'rollback' ? false : parent::rollBack();
+                    }
+                };
+                $pdo->exec('CREATE TABLE fixture (id INT PRIMARY KEY)');
+                $commit = qhExpectException(DbBulkCopyException::class, fn () => db_bulkCopy($pdo, 'fixture', qhSequence(1)));
+                $pdo->fault = 'rollback';
+                $rollback = qhExpectException(DbBulkCopyException::class, fn () => db_bulkCopy(
+                    $pdo,
+                    'fixture',
+                    [['id' => 7], ['id' => 7]],
+                    ['batchSize' => 1],
+                ));
+                $pdo->fault = '';
+                $pdo->rollBack();
+                return [$commit->result['transactionOutcome'], $commit->result['rowsCommitted'],
+                    $commit->getPrevious()->getPrevious()->stage, $rollback->result['transactionOutcome'],
+                    $rollback->result['rowsCommitted'], $rollback->getPrevious()->cleanupError->stage];
+            },
+        ],
+        'V2-FAULT-3 Prepare, bind, execute, fetch and close false; preserves paired errors' => [
+            ['prepare', 'bind', 'execute', 'fetch', 'close cursor', 'fetch', 'close cursor'],
+            static function (): array {
+                $fault = new stdClass();
+                $fault->mode = '';
+                $pdo = new class ('sqlite::memory:') extends PDO {
+                    public bool $failPrepare = false;
+                    public function prepare(string $query, array $options = []): PDOStatement|false
+                    {
+                        return $this->failPrepare ? false : parent::prepare($query, $options);
+                    }
+                };
+                $pdo->setAttribute(PDO::ATTR_STATEMENT_CLASS, [QhFaultStatement::class, [$fault]]);
+                $pdo->failPrepare = true;
+                $stages = [qhExpectException(DbQueryException::class, fn () => db_query($pdo, 'SELECT ?', [1]))->stage];
+                $pdo->failPrepare = false;
+                foreach (['bind', 'execute', 'fetch', 'close'] as $mode) {
+                    $fault->mode = $mode;
+                    $stages[] = qhExpectException(DbQueryException::class, fn () => db_scalar($pdo, 'SELECT ?', [1]))->stage;
+                }
+                $fault->mode = 'both';
+                $both = qhExpectException(DbCursorException::class, fn () => db_scalar($pdo, 'SELECT ?', [1]));
+                return [...$stages, $both->getPrevious()->stage, $both->cleanupError->stage];
+            },
+        ],
+    ];
+}
+
+final class QhFaultStatement extends PDOStatement
+{
+    protected function __construct(private readonly stdClass $fault)
+    {
+    }
+
+    public function bindValue(string|int $param, mixed $value, int $type = PDO::PARAM_STR): bool
+    {
+        return $this->fault->mode === 'bind' ? false : parent::bindValue($param, $value, $type);
+    }
+
+    public function execute(?array $params = null): bool
+    {
+        return $this->fault->mode === 'execute' ? false : parent::execute($params);
+    }
+
+    public function fetch(int $mode = PDO::FETCH_DEFAULT, int $cursorOrientation = PDO::FETCH_ORI_NEXT, int $cursorOffset = 0): mixed
+    {
+        return in_array($this->fault->mode, ['fetch', 'both'], true) ? false : parent::fetch($mode, $cursorOrientation, $cursorOffset);
+    }
+
+    public function errorCode(): ?string
+    {
+        return in_array($this->fault->mode, ['fetch', 'both'], true) ? 'HY000' : parent::errorCode();
+    }
+
+    public function closeCursor(): bool
+    {
+        return in_array($this->fault->mode, ['close', 'both'], true) ? false : parent::closeCursor();
+    }
+}
+
 if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE__) {
+    $strict = $markdown = $json = false;
+    $drivers = ['sqlite', 'mysql', 'mariadb', 'pgsql', 'sqlsrv'];
+    $required = null;
+    foreach (array_slice($argv, 1) as $arg) {
+        if ($arg === '--strict') {
+            $strict = true;
+        } elseif ($arg === '--markdown') {
+            $markdown = true;
+        } elseif ($arg === '--json') {
+            $json = true;
+        } elseif (str_starts_with($arg, '--require=')) {
+            $required = explode(',', substr($arg, 10));
+            if (array_diff($required, $drivers)) {
+                fwrite(STDERR, "Invalid required driver.\n");
+                exit(2);
+            }
+        } else {
+            fwrite(STDERR, "Invalid test argument.\n");
+            exit(2);
+        }
+    }
+    if ($markdown && $json) {
+        fwrite(STDERR, "Choose one output format.\n");
+        exit(2);
+    }
+    $required ??= $strict ? $drivers : ['sqlite'];
     $results = qhRun();
-    if (in_array('--markdown', $argv, true)) {
+    if ($markdown) {
         echo "# Hasil pengujian Query Helper\n\n";
         echo "Fixture dibuat pada database lokal terisolasi. Nilai pada tabel berasal dari data sintetis.\n\n";
-        echo "| PHP | Driver | Versi DB | Skenario | Harapan | Aktual | Status |\n";
-        echo "|---|---|---|---|---|---|---|\n";
+        echo "| ID | Tipe | PHP | Driver | Versi DB | Skenario | Harapan | Aktual | Status |\n";
+        echo "|---|---|---|---|---|---|---|---|---|\n";
         foreach ($results as $row) {
             $expected = json_encode($row['expected'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
             $actual = json_encode($row['actual'], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR);
-            echo "| {$row['php']} | {$row['driver']} | {$row['version']} | {$row['scenario']} | `$expected` | `$actual` | {$row['status']} |\n";
+            echo "| {$row['id']} | {$row['kind']} | {$row['php']} | {$row['driver']} | {$row['version']} | {$row['scenario']} | "
+                . "`$expected` | `$actual` | {$row['status']} |\n";
         }
     } else {
         foreach ($results as $row) {
@@ -422,8 +956,11 @@ if (PHP_SAPI === 'cli' && realpath($_SERVER['SCRIPT_FILENAME'] ?? '') === __FILE
         }
     }
     $counts = array_count_values(array_column($results, 'status'));
-    echo PHP_EOL, 'PASS ', $counts['PASS'] ?? 0, ' · FAIL ', $counts['FAIL'] ?? 0, ' · NOT TESTED ', $counts['NOT TESTED'] ?? 0, PHP_EOL;
-    if (isset($counts['FAIL']) || !isset($counts['PASS'])) {
+    if (!$json) {
+        echo PHP_EOL, 'PASS ', $counts['PASS'] ?? 0, ' · FAIL ', $counts['FAIL'] ?? 0, ' · NOT TESTED ', $counts['NOT TESTED'] ?? 0, PHP_EOL;
+    }
+    $executed = array_unique(array_column(array_filter($results, static fn ($row) => $row['status'] === 'PASS'), 'driver'));
+    if (isset($counts['FAIL']) || !isset($counts['PASS']) || array_diff($required, $executed)) {
         exit(1);
     }
 }

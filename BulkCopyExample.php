@@ -48,9 +48,16 @@ if (count($copied) !== 2 || $copied[0]['customer_balance'] !== '1000000000000.01
 ) {
     throw new LogicException('Bulk copy fixture verification failed.');
 }
+$cancelled = db_bulkCopy($destination, 'customers_archive', (static function (): Generator {
+    yield ['customer_id' => 9, 'customer_name' => 'Unused', 'customer_balance' => '0.00'];
+})(), ['cancel' => static fn (array $progress): bool => $progress['rowsRead'] === 0]);
+if ($cancelled['status'] !== 'cancelled' || $cancelled['rowsAttempted'] !== 0) {
+    throw new LogicException('Pre-read cancellation verification failed.');
+}
 echo json_encode([
     'drivers' => [$source->getAttribute(PDO::ATTR_DRIVER_NAME), $destination->getAttribute(PDO::ATTR_DRIVER_NAME)],
     'result' => $result,
     'progressReadExecutedCommitted' => $events,
     'verifiedRows' => $copied,
+    'preReadCancellation' => $cancelled['status'],
 ], JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), PHP_EOL;
