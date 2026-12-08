@@ -82,10 +82,16 @@ if ($method === 'POST') {
 }
 
 if ($menu === 'dashboard') {
-    pageStart('Dashboard', $actor);
-    echo '<div class="panel"><h2>Selamat datang, ' . h($actor['full_name']) . '</h2><p>Role: ' . h($actor['role']) . '</p></div>';
+    $today = DateHelper::indonesia(new DateTimeImmutable('now', new DateTimeZone('Asia/Jakarta')), true);
+    $total = $activeCount = null;
     if ($actor['role'] === 'ADMIN') {
-        echo '<div class="cards"><div class="panel"><p>Total user</p><h2>' . h(db_count(db(), 'users')) . '</h2></div><div class="panel"><p>User aktif</p><h2>' . h(db_count(db(), 'users', ['active'=>1])) . '</h2></div></div>';
+        $total = NumberHelper::format(db_count(db(), 'users'));
+        $activeCount = NumberHelper::format(db_count(db(), 'users', ['active'=>1]));
+    }
+    pageStart('Dashboard', $actor);
+    echo '<div class="panel"><h2>Selamat datang, ' . h($actor['full_name']) . '</h2><p>' . h($today) . '</p><p>Role: ' . h($actor['role']) . '</p></div>';
+    if ($actor['role'] === 'ADMIN') {
+        echo '<div class="cards"><div class="panel"><p>Total user</p><h2>' . h($total) . '</h2></div><div class="panel"><p>User aktif</p><h2>' . h($activeCount) . '</h2></div></div>';
     }
     pageEnd();
     exit;
