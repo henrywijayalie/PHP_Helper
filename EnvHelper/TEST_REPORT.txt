@@ -1,0 +1,7 @@
+PHP 8.4.24 CLI Linux
+Syntax: EnvHelper.php PASS; EnvHelperTest.php PASS
+CLI suite: 40 PASS | FAIL 0 (actual local execution)
+Source Git blob: 003dcc595afa88fccfcfc24e8d20103f1256480e
+Test Git blob: 3abbb0348ae75494f4b9d2e20874091ff37b4988
+Coverage: CRLF/BOM, quoted values, literal hashes and dollars, empty values, typed accessors, defaults, errors, bounds, immutable independent configs, no superglobal mutation, debug redaction, serialization, path wrapper rejection.
+NOT TESTED: Windows runtime, PHP 8.2/8.3/8.5, full MySQL demo.
