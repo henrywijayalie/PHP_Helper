@@ -174,6 +174,62 @@ function currentUser(): array {
     }
     return $row;
 }
+/** Read license from the same private directory as .env on each request. */
+function appLicenseStatus(): array {
+    $cfg = config();
+    $license = $cfg->get('LICENSE_PATH', 'license.lic');
+    $publicKey = $cfg->get('LICENSE_PUBLIC_KEY', 'license-public.pem');
+    // Only filenames, not arbitrary paths, URLs, traversal or request input.
+    if (!preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\.lic\z/', $license)
+        || !preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\.pem\z/', $publicKey)) {
+        return ['valid'=>false, 'status'=>'CONFIG_ERROR', 'expiresOn'=>null];
+    }
+    foreach ([$license, $publicKey] as $name) {
+        if (is_link(__DIR__ . '/' . $name)) {
+            return ['valid'=>false, 'status'=>'CONFIG_ERROR', 'expiresOn'=>null];
+        }
+    }
+    return LicenseHelper::verifyFile(__DIR__ . '/' . $license, __DIR__ . '/' . $publicKey);
+}
+
+/**
+ * Business access gate. Call AFTER authenticating the caller and BEFORE any
+ * business read, write, dispatch, or menu rendering. Login/logout are exempt.
+ * For a business API, pass true AFTER its own authentication/authorization.
+ */
+function requireAppLicense(bool $api = false): void {
+    $license = appLicenseStatus();
+    if ($license['valid']) {
+        return;
+    }
+    http_response_code(403);
+    header('Cache-Control: no-store');
+    if ($api) {
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['error'=>'license_required', 'status'=>$license['status']], JSON_THROW_ON_ERROR);
+        exit;
+    }
+    // Deliberately do not pass the current user to pageStart: no menu/header.
+    $message = match ($license['status']) {
+        'MISSING' => 'File lisensi belum tersedia.',
+        'EXPIRED' => 'Masa berlaku lisensi telah habis.',
+        'INVALID' => 'File lisensi tidak valid.',
+        default => 'Konfigurasi lisensi belum tersedia atau tidak valid.',
+    };
+    pageStart('Akses aplikasi dibatasi');
+    echo '<section class="panel"><h2>' . h($message) . '</h2>';
+    if ($license['expiresOn'] !== null) {
+        echo '<p>Berlaku sampai: ' . h(DateHelper::indonesia($license['expiresOn'])) . '</p>';
+    }
+    echo '<p>Hubungi administrator atau penyedia aplikasi untuk memperbarui lisensi.</p>';
+    echo '<form method="post" action="' . h(appUrl('/index.php')) . '">'
+        . '<input type="hidden" name="action" value="logout">'
+        . '<input type="hidden" name="csrf" value="' . h(csrf()) . '">'
+        . '<button>Logout</button></form></section>';
+    pageEnd();
+    exit;
+}
+
 function requireAdmin(array $user): void {
     if ($user['role'] !== 'ADMIN') {
         failRequest(403, 'Admin access required.');
