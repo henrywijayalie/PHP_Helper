@@ -13,3 +13,10 @@ CREATE TABLE users (
     UNIQUE KEY uq_users_username (username),
     CONSTRAINT chk_users_active CHECK (active IN (0,1))
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Single installation record. Never reset this row to reopen the installer.
+CREATE TABLE app_installation (
+    id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+    installed_at DATETIME NULL
+) ENGINE=InnoDB;
+INSERT INTO app_installation (id, installed_at) VALUES (1, NULL);
