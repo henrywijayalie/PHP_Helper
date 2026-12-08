@@ -6,3 +6,5 @@ Browser test uses PHP-rendered HTML, local jQuery, actual Chromium via Playwrigh
 Verified Git blob SHA of renderer, JS, CSS, demo, and test scripts matches local tested source.
 Total 44 PASS, 0 FAIL in completed suites.
 NOT TESTED: PHP 8.2/8.3/8.5; other jQuery versions; other browsers/mobile; real deployment, live AJAX, actual app integration and full accessibility audit.
+
+CDN migration (2026-12-08): jQuery 4.1.0 full minified, pinned official URL with SHA-256 SRI. Previous 44 PASS are historical V1 results, not 4.1.0 results. Direct download failed (DNS resolution); browser regression on 4.1.0 NOT TESTED. Updated BrowserTest.py verifies downloaded bytes against the HTML SRI, checks exact version and AJAX availability, then runs existing checks.
