@@ -139,7 +139,7 @@ Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual d
 
 ## Mini project: Login & Master User
 
-[Contoh aplikasi MySQL](examples/login-crud/README.md) menyediakan login, Dashboard, Master User CRUD, logout, schema MySQL 8.x, pembuatan admin, dan runner HTTP end-to-end. Seluruh helper dimuat melalui helper.php. Konfigurasi aplikasi dibaca dari .env dan password admin dimasukkan melalui stdin. MySQL end-to-end belum diuji pada environment pembuat karena pdo_mysql dan server MySQL tidak tersedia.
+[Contoh aplikasi MySQL](examples/login-crud/README.md) menyediakan login, Dashboard, Master User CRUD, logout, schema MySQL 8.x, installer admin satu kali melalui browser, dan runner HTTP end-to-end. Instalasi standar menggunakan File Manager/FTP, .env, dan phpMyAdmin; tidak membutuhkan terminal. Seluruh helper dimuat melalui helper.php. Konfigurasi aplikasi dibaca dari .env dan password admin dibuat melalui form setup (CLI/stdin opsional). MySQL end-to-end belum diuji pada environment pembuat karena pdo_mysql dan server MySQL tidak tersedia.
 
 ## Dokumen teknis
 
