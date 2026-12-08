@@ -175,21 +175,18 @@ function currentUser(): array {
     return $row;
 }
 /** Read license from the same private directory as .env on each request. */
-function appLicenseStatus(): array {
+function checkLicenseAtLogin(): array {
     $cfg = config();
     $license = $cfg->get('LICENSE_PATH', 'license.lic');
-    $publicKey = $cfg->get('LICENSE_PUBLIC_KEY', 'license-public.pem');
-    // Only filenames, not arbitrary paths, URLs, traversal or request input.
-    if (!preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\.lic\z/', $license)
-        || !preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\.pem\z/', $publicKey)) {
-        return ['valid'=>false, 'status'=>'CONFIG_ERROR', 'expiresOn'=>null];
+    if (!preg_match('/\A[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}\.lic\z/', $license)) {
+        return LicenseHelper::sessionStatus(['valid'=>false,'status'=>'CONFIG_ERROR']);
     }
-    foreach ([$license, $publicKey] as $name) {
-        if (is_link(__DIR__ . '/' . $name)) {
-            return ['valid'=>false, 'status'=>'CONFIG_ERROR', 'expiresOn'=>null];
-        }
-    }
-    return LicenseHelper::verifyFile(__DIR__ . '/' . $license, __DIR__ . '/' . $publicKey);
+    return LicenseHelper::validateAtLogin(__DIR__ . '/' . $license, $cfg->get('LICENSE_SERVER_URL', ''));
+}
+
+/** Server-side session decision only. Never contact the license server here. */
+function appLicenseStatus(): array {
+    return LicenseHelper::sessionStatus(SessionHelper::get('app_license'));
 }
 
 /**
@@ -214,6 +211,11 @@ function requireAppLicense(bool $api = false): void {
         'MISSING' => 'File lisensi belum tersedia.',
         'EXPIRED' => 'Masa berlaku lisensi telah habis.',
         'INVALID' => 'File lisensi tidak valid.',
+        'NOT_YET_VALID' => 'Masa berlaku lisensi belum dimulai.',
+        'UNREGISTERED' => 'Lisensi tidak terdaftar.',
+        'REVOKED' => 'Lisensi telah dicabut.',
+        'SERVER_UNAVAILABLE' => 'Server lisensi tidak dapat dihubungi. Silakan logout dan login kembali.',
+        'INVALID_SESSION' => 'Silakan logout dan login kembali untuk memvalidasi lisensi.',
         default => 'Konfigurasi lisensi belum tersedia atau tidak valid.',
     };
     pageStart('Akses aplikasi dibatasi');
