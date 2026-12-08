@@ -1,6 +1,6 @@
 # ComponentHelper V1
 
-Reusable HTML components for native PHP 8.2+ applications. PHP renders escaped native form controls; component-helper.css standardizes style; component-helper.js provides a consistent jQuery-based API. No database connection, framework, Composer, Node.js, or mandatory CLI. jQuery is the only frontend dependency; use the application's locally hosted, maintained copy and load it first.
+Reusable HTML components for native PHP 8.2+ applications. PHP renders escaped native form controls; component-helper.css standardizes style; component-helper.js provides a consistent jQuery-based API. No database connection, framework, Composer, Node.js, or mandatory CLI. jQuery is the only frontend dependency; load the pinned official jQuery 4.1.0 CDN full build before component-helper.js. The browser must be able to access code.jquery.com. Full build preserves AJAX.
 
 ## Installation
 
@@ -12,7 +12,7 @@ require_once __DIR__ . '/PHP_Helper/helper.php';
 
 ~~~html
 <link rel="stylesheet" href="assets/component-helper.css">
-<script src="assets/jquery.min.js"></script>
+<script src="https://code.jquery.com/jquery-4.1.0.min.js" integrity="sha256-hjRvPkFLO1JGZFMXGrzdpG6TlsHDyjp4PQeqLWRcMzk=" crossorigin="anonymous"></script>
 <script src="assets/component-helper.js"></script>
 ~~~
 
@@ -139,6 +139,6 @@ No global reset, no Bootstrap dependency. Existing application CSS can still ove
 
 ## Tests
 
-PHP 8.4.24 CLI: 23/23 checks. Chromium 144 and jQuery 3.6.1: 21/21 checks on actual PHP-rendered HTML with scripts loaded in a real browser via Playwright. PHP 8.2/8.3, jQuery other versions, Firefox/Safari/mobile, HTTP deployment and accessibility audit not directly tested. The browser test does not test a live AJAX endpoint. Developer test tooling only; Python/Playwright is not required by the app.
+Historical baseline before CDN migration: PHP 8.4.24 CLI: 23/23 checks. Chromium 144 and jQuery 3.6.1: 21/21 checks on actual PHP-rendered HTML with scripts loaded in a real browser via Playwright. PHP 8.2/8.3, jQuery other versions, Firefox/Safari/mobile, HTTP deployment and accessibility audit not directly tested. The browser test does not test a live AJAX endpoint. CDN migration to jQuery 4.1.0: version and URL confirmed against official release announcement (17 November 2026); SRI value corroborated by published examples, but direct byte verification and runtime regression could not be performed because the test environment cannot resolve the CDN host. BrowserTest.py now downloads and checks the CDN artifact before testing. Developer test tooling only; Python/Playwright is not required by the app. If the application uses CSP, allow https://code.jquery.com in script-src. Do not disable SRI to work around integrity failures.
 
 [Source](../ComponentHelper/ComponentHelper.php) · [Demo](../examples/component-demo/README.md) · [Test report](../ComponentHelper/TEST_REPORT.txt)
