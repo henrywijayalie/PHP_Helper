@@ -16,3 +16,4 @@ require_once __DIR__ . '/Utilities/ValidationHelper.php';
 require_once __DIR__ . '/SessionHelper/SessionHelper.php';
 require_once __DIR__ . '/EnvHelper/EnvHelper.php';
 require_once __DIR__ . '/LicenseHelper/LicenseHelper.php';
+require_once __DIR__ . '/ComponentHelper/ComponentHelper.php';
