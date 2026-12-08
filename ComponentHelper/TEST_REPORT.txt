@@ -1,0 +1,8 @@
+ComponentHelper V1 — test report
+PHP 8.4.24 CLI Linux: 23 PASS, 0 FAIL; PHP renderer and demo lint PASS.
+Node 22.16.0 syntax check: PASS (component-helper.js).
+Chromium 144.0.7559.96 with jQuery 3.6.1: 21 PASS, 0 FAIL.
+Browser test uses PHP-rendered HTML, local jQuery, actual Chromium via Playwright; direct HTTP/file navigation was restricted in the test environment, so page.set_content and local script injection were used.
+Verified Git blob SHA of renderer, JS, CSS, demo, and test scripts matches local tested source.
+Total 44 PASS, 0 FAIL in completed suites.
+NOT TESTED: PHP 8.2/8.3/8.5; other jQuery versions; other browsers/mobile; real deployment, live AJAX, actual app integration and full accessibility audit.
