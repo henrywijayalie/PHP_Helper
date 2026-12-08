@@ -11,76 +11,72 @@ Contoh aplikasi PHP native yang menggunakan kedelapan helper melalui satu entry 
 
 USER biasa hanya bisa mengakses Dashboard. Role dan status diperiksa ulang dari MySQL pada setiap protected request. Password, perubahan role dan status menaikkan auth_version agar session lama tidak berlaku. Admin tidak boleh menghapus, menonaktifkan atau menurunkan role dirinya sendiri. Perubahan privileged memeriksa actor dalam transaksi dengan row lock.
 
-## 1. Siapkan database khusus
+## Instalasi tanpa terminal (localhost dan shared hosting)
 
-Buat database kosong dengan user aplikasi terpisah (jalankan sebagai administrator database). Ganti placeholder password dengan password kuat buatan Anda. Jangan menggunakan database produksi.
+Persyaratan: web server PHP 8.2+, PDO MySQL, session storage writable, MySQL 8.x/InnoDB, akses File Manager/FTP dan phpMyAdmin atau panel database setara. Tidak perlu PowerShell, SSH, Python, Composer atau environment variable OS.
 
-```sql
-CREATE DATABASE php_helper_demo CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'php_helper_app'@'127.0.0.1' IDENTIFIED BY 'REPLACE_WITH_STRONG_DB_PASSWORD';
-GRANT SELECT, INSERT, UPDATE, DELETE ON php_helper_demo.* TO 'php_helper_app'@'127.0.0.1';
+### 1. Upload dan siapkan database
+
+**Shared hosting / cPanel:** simpan folder PHP_Helper di luar public_html. Salin hanya isi examples/login-crud/public/ ke public_html. Struktur yang didukung langsung oleh _bootstrap.php:
+
+```text
+/home/username/
+  PHP_Helper/
+    helper.php
+    ... seluruh modul ...
+    examples/login-crud/
+      .env
+      bootstrap.php
+      schema.sql
+      public/
+  public_html/
+    _bootstrap.php
+    login.php
+    index.php
+    setup.php
+    style.css
 ```
 
-Import schema sebagai administrator atau user migration yang memiliki hak CREATE TABLE. Dari root repository:
+Aktifkan tampilan hidden files pada File Manager. Jangan upload seluruh repo ke public_html. Jika panel mendukung document root khusus, alternatifnya arahkan domain langsung ke PHP_Helper/examples/login-crud/public. Untuk localhost gunakan Apache/IIS/Nginx dengan document root tersebut, atau mapping yang hanya mengekspos folder public. Simpan private files di luar document root global. Jangan mengandalkan .gitignore untuk menolak akses HTTP.
 
-```sh
-mysql -u root -p php_helper_demo < examples/login-crud/schema.sql
-```
+Buat database dan user MySQL melalui panel hosting, hubungkan user ke database, lalu import schema.sql melalui tab Import di phpMyAdmin. Gunakan database baru yang kosong. Nama database dan username cPanel mungkin memakai prefix akun; salin nama lengkapnya. Runtime hanya memerlukan SELECT, INSERT, UPDATE, DELETE; import schema dilakukan oleh user yang memiliki CREATE. Gunakan strict SQL mode. Untuk instalasi yang sudah berjalan sebelum penambahan app_installation, backup dan import migration-lock-existing.sql sekali (jangan import schema ulang); migration mengunci setup permanen.
 
-Di PowerShell, gunakan MySQL client interaktif: `mysql -u root -p php_helper_demo`, lalu jalankan `SOURCE examples/login-crud/schema.sql;` dari root repository. Sesuaikan account host dengan konfigurasi MySQL Anda. Gunakan strict SQL mode dan InnoDB.
+### 2. Isi file .env
 
-## 2. Konfigurasi file .env
-
-Dari root repository:
-
-```powershell
-Copy-Item examples/login-crud/.env.example examples/login-crud/.env
-```
-
-Edit examples/login-crud/.env menggunakan editor. Isi password MySQL sesuai akun yang dibuat pada langkah 1.
+Melalui File Manager, copy .env.example menjadi .env di PHP_Helper/examples/login-crud/ lalu edit. Gunakan nama dan password MySQL yang sebenarnya.
 
 ```ini
-APP_ENV=development
-DB_HOST=127.0.0.1
+APP_ENV=production
+APP_BASE_PATH=""
+SETUP_TOKEN="GANTI_DENGAN_TOKEN_ACAK_MINIMAL_24_KARAKTER"
+DB_HOST=localhost
 DB_PORT=3306
-DB_NAME=php_helper_demo
-DB_USER=php_helper_app
-DB_PASSWORD="ISI_PASSWORD_MYSQL_ANDA"
+DB_NAME=nama_database
+DB_USER=nama_user_database
+DB_PASSWORD="password_database"
 SESSION_IDLE_TIMEOUT=900
 SESSION_ABSOLUTE_TIMEOUT=28800
-SESSION_SECURE=false
+SESSION_SECURE=true
 SESSION_SAMESITE=Lax
 SESSION_NAME=PHHELPERDEMO
 APP_LOG_ROOT=""
 ```
 
-EnvHelper membaca file ini langsung tanpa environment variable OS. File .env aktual tidak boleh di-commit; .gitignore mengabaikannya. Hanya .env.example masuk repository. Simpan di luar public/ dengan izin baca terbatas. Password kosong hanya diizinkan pada APP_ENV=development dan harus didefinisikan secara eksplisit; gunakan password kuat untuk akun database. Jika APP_LOG_ROOT diisi, direktori harus sudah ada, writable dan di luar public/. Gunakan single quote untuk path Windows atau escape backslash dalam double quote.
+Token harus rahasia, unik dan acak (gunakan password manager, jangan gunakan contoh literal); hanya dipakai sekali untuk setup. Kosongkan setelah berhasil. EnvHelper membaca .env langsung, tanpa getenv/putenv. Jangan commit atau taruh di direktori yang bisa diakses HTTP.
 
-SESSION_SECURE=false hanya untuk development loopback, jangan gunakan di balik reverse proxy yang mengekspos aplikasi. Untuk deployment HTTPS atur APP_ENV=production dan SESSION_SECURE=true. Nama/timeout session dibaca dari .env. Route login contoh tetap /login.php.
+Untuk localhost HTTP, atur APP_ENV=development dan SESSION_SECURE=false; hanya untuk loopback. Pada HTTPS hosting gunakan production/true. APP_BASE_PATH kosong jika URL berada di root domain; jika URL /demo/login.php maka isi APP_BASE_PATH=/demo. Untuk subfolder, map hanya public ke /demo dan sesuaikan path private bootstrap pada _bootstrap.php jika folder fisik berbeda. APP_LOG_ROOT opsional, harus sudah ada, writable, dan di luar public/document root. DB_PASSWORD kosong hanya diperbolehkan di development.
 
-Pastikan driver PDO MySQL tersedia dengan `php -m`.
+### 3. Buat administrator dari browser
 
-## 3. Buat admin pertama
+Buka https://domain-anda/setup.php (atau URL subfolder yang dikonfigurasi). Masukkan SETUP_TOKEN yang ada di .env, username, nama, password (12–72 byte) dan konfirmasi. Form memakai CSRF dan POST; token tidak masuk URL. Setup menolak token kosong/pendek, token salah, database yang sudah punya user, atau installation state yang sudah selesai. Pembuatan admin dan penandaan selesai dilakukan dalam satu transaksi dengan row lock.
 
-Gunakan password sendiri minimal 12 byte, maksimal 72 byte, tanpa NUL. Password tidak disimpan di .env maupun diteruskan melalui environment variable atau argument command line.
+Setelah berhasil, browser diarahkan ke login. Buka login.php, masuk dengan akun baru, lalu gunakan Dashboard dan Master User. Kosongkan SETUP_TOKEN di .env dan, jika tidak dibutuhkan, hapus setup.php dari direktori publik. Database tetap menyimpan status instalasi; mengubah token tidak membuka installer kembali. Jangan reset installation state untuk recovery admin.
 
-```powershell
-python examples/login-crud/create-admin.py admin "Administrator"
-```
+### Opsional: development tooling
 
-Wrapper Python 3 bersifat opsional, meminta password dengan input tersembunyi serta konfirmasi, lalu meneruskannya ke stdin PHP. Jika tidak menggunakan Python, jalankan `php examples/login-crud/create-admin.php admin "Administrator"` lalu masukkan password melalui stdin; input terminal langsung mungkin terlihat. Aplikasi PHP tidak memerlukan Python saat runtime.
+Jika tersedia, developer dapat menjalankan PHP built-in server dari root repository: php -S 127.0.0.1:8080 -t examples/login-crud/public. CLI create-admin.php dan wrapper create-admin.py tetap tersedia sebagai alternatif installer pertama, memakai lock database yang sama. Semua perintah ini opsional, bukan persyaratan instalasi atau runtime.
 
-Password disimpan dengan password_hash(PASSWORD_DEFAULT), bukan plaintext. Username harus unik. Tidak ada seed credential.
-
-## 4. Jalankan
-
-```powershell
-php -S 127.0.0.1:8080 -t examples/login-crud/public
-```
-
-Buka http://127.0.0.1:8080/login.php. Login memakai username dan password yang dibuat sebelumnya. Untuk Apache/IIS/Nginx, atur document root ke folder public dan pasang aplikasi pada root URL; contoh ini menggunakan path absolut /login.php dan /index.php. Jangan mengekspos folder repository, bootstrap, schema, test, atau create-admin.php lewat web.
-
-## 5. Pengujian
+## Pengujian developer (opsional)
 
 ```powershell
 php -l examples/login-crud/bootstrap.php
@@ -92,7 +88,7 @@ php SessionHelper/SessionHelperTest.php
 python SessionHelper/SessionHelperHttpTest.py
 ```
 
-End-to-end (khusus database fixture, server sudah berjalan, admin aktif):
+End-to-end (khusus database fixture, server lokal root URL sudah berjalan, admin aktif):
 
 ```powershell
 python examples/login-crud/HttpTest.py
@@ -100,9 +96,20 @@ python examples/login-crud/HttpTest.py
 
 Test runner meminta username admin dan password secara interaktif (password tersembunyi) menggunakan Python 3 stdlib, default http://127.0.0.1:8080, membuat user fixture unik, menguji login, akses ADMIN/USER, CSRF, CRUD dan logout, lalu menghapus fixture jika memungkinkan. Jika gagal, bersihkan fixture di database uji. Jangan jalankan pada production.
 
+### Checklist setup web (manual, database fixture baru)
+
+- Token kosong: setup 404; token salah dengan CSRF valid: 403; CSRF salah: 403.
+- Token benar dengan password invalid atau konfirmasi salah: tidak ada user yang dibuat.
+- Token benar dan data valid: satu admin tersimpan, installed_at terisi, redirect login.
+- Akses setup kembali atau submit paralel: tidak boleh membuat admin kedua. Uji juga kegagalan DB sebelum commit dan pastikan kedua perubahan rollback.
+- Uji login, logout, CRUD ADMIN/USER, redirect dan link pada root dan subfolder.
+- Pastikan URL .env dan bootstrap privat tidak dapat diakses dari HTTP.
+
+Checklist setup dan deployment ini belum dieksekusi terhadap MySQL atau hosting nyata.
+
 ## Status dan batasan
 
-EnvHelper: PHP 8.4.24 CLI, 40 PASS, 0 FAIL. SessionHelper: local PHP 8.4.24, 46 CLI + 11 HTTP PASS. Mini project MySQL: source dan runner tersedia; **live MySQL end-to-end NOT TESTED** karena environment pembuat tidak memiliki pdo_mysql atau MySQL server. Jangan menganggap suite SessionHelper sebagai bukti CRUD MySQL sudah lulus.
+EnvHelper: PHP 8.4.24 CLI, 40 PASS, 0 FAIL. SessionHelper: local PHP 8.4.24, 46 CLI + 11 HTTP PASS. Mini project MySQL: source dan runner tersedia; **live MySQL end-to-end, browser setup dan deployment shared hosting NOT TESTED** karena environment pembuat tidak memiliki pdo_mysql atau MySQL server. Jangan menganggap suite SessionHelper sebagai bukti CRUD MySQL sudah lulus.
 
 Contoh ini bukan production authentication system. Perlu rate limiting/brute-force protection terpusat, MFA/recovery bila dibutuhkan, audit log perubahan user, kebijakan password, monitoring, pengujian concurrency/deadlock, TLS, backup, dan hardening deployment. Logout hanya membatalkan session yang digunakan; perubahan password/role/status membatalkan akses session lama pada request berikutnya melalui auth_version. Session timeout berasal dari awal session termasuk waktu sebelum login. Akses database dibatasi oleh hak user aplikasi, bukan UI saja.
 
