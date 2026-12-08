@@ -1,0 +1,9 @@
+LicenseHelper V3 — local verification
+PHP 8.4.24 CLI Linux; OpenSSL; local Python HTTPS fixture.
+Exact Git blob hashes of validator, issuer, registry and both test scripts matched tested copies.
+Syntax: 4 PHP files PASS.
+Logic and crypto: 27 PASS, 0 FAIL.
+HTTPS fixture: 4 PASS, 0 FAIL — verified TLS and exactly 1 POST followed by 100 cached checks; redirect rejected; HTTP 503 fail closed; untrusted TLS certificate rejected.
+Total: 31 PASS, 0 FAIL.
+Run: php LicenseHelper/LicenseHelperTest.php; python LicenseHelper/LicenseHelperHttpsTest.py (optional developer tooling, requires openssl binary).
+NOT TESTED: live MySQL registration/lookup, full generator browser UI, login CRUD end-to-end, hosting deployment, PHP 8.2/8.3/8.5, Windows. HTTPS test uses mock registry response, not actual MySQL API.
