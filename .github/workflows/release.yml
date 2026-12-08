@@ -53,6 +53,7 @@ jobs:
           php ComponentHelper/ComponentHelperTest.php
           php CsvHelper/CsvHelperTest.php
           php PdfHelper/PdfHelperTest.php
+          php EncryptionHelper/EncryptionHelperTest.php
           python SessionHelper/SessionHelperHttpTest.py
           python LicenseHelper/LicenseHelperHttpsTest.py
       - name: QueryHelper database regression (isolated fixture)

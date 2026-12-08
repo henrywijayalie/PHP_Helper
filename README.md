@@ -12,7 +12,7 @@ Salin atau checkout seluruh struktur repository; jangan menyalin helper.php saja
 require_once __DIR__ . '/PHP_Helper/helper.php';
 ```
 
-Sesuaikan path dengan lokasi repository. Hub memuat dua belas modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
+Sesuaikan path dengan lokasi repository. Hub memuat tiga belas modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
 
 ```php
 require_once __DIR__ . '/PHP_Helper/helper.php';
@@ -61,6 +61,8 @@ $nasabah = db_select_one($pdo, 'nasabah', ['id' => 1]);
 
 | PdfHelper | V1 | PDF reports via bundled FPDF 1.9.0 | [API dan contoh](docs/PdfHelper.md) |
 
+| EncryptionHelper | V1 | AES-256-GCM, HMAC, Argon2id, secure tokens | [API dan contoh](docs/EncryptionHelper.md) |
+
 ## Struktur
 
 ```text
@@ -107,7 +109,11 @@ PHP_Helper/
     UtilitiesTest.php
     README.md
     TEST_REPORT.txt
+  EncryptionHelper/
+    EncryptionHelper.php
+    EncryptionHelperTest.php
   docs/
+    EncryptionHelper.md
     QueryHelper.md
     LogHelper.md
     DateHelper.md
@@ -134,6 +140,7 @@ Jalankan dari root repository:
 ```sh
 php -l helper.php
 php HelperHubTest.php
+php EncryptionHelper/EncryptionHelperTest.php
 php LogHelper/LogHelperTest.php
 php EnvHelper/EnvHelperTest.php
 php ComponentHelper/ComponentHelperTest.php

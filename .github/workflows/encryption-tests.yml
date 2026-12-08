@@ -1,0 +1,40 @@
+name: EncryptionHelper verification
+on:
+  push:
+    branches: ['feature/encryption-helper']
+  pull_request:
+    paths: ['EncryptionHelper/**', 'helper.php', 'HelperHubTest.php', 'tools/build_release.py', '.github/workflows/encryption-tests.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        php: ['8.2', '8.3', '8.4', '8.5']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: openssl, pdo_sqlite
+          coverage: none
+      - name: Lint and native crypto regression
+        run: |
+          php -l EncryptionHelper/EncryptionHelper.php
+          php -l EncryptionHelper/EncryptionHelperTest.php
+          php EncryptionHelper/EncryptionHelperTest.php
+          php HelperHubTest.php
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and smoke test extracted runtime archive
+        run: |
+          set -euo pipefail
+          python tools/build_release.py
+          mkdir -p "$RUNNER_TEMP/runtime"
+          unzip -q "dist/PHP_Helper-$(cat VERSION)-runtime.zip" -d "$RUNNER_TEMP/runtime"
+          php -r 'require $argv[1]; $k=EncryptionHelper::generateKey(); if(EncryptionHelper::decrypt(EncryptionHelper::encrypt("test",$k),$k)!=="test") exit(1); echo "PASS extracted runtime hub and encryption\n";' "$RUNNER_TEMP/runtime/PHP_Helper/helper.php"
+          test -z "$(find "$RUNNER_TEMP/runtime" -iname '*.py' -o -iname '*.pyc' -o -iname '*.pyo' -o -iname '*.pyw' -o -iname '__pycache__')"

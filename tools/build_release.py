@@ -22,6 +22,7 @@ runtime = [
     'ComponentHelper/assets/component-helper.css',
     'ComponentHelper/assets/component-helper.js',
     'CsvHelper/CsvHelper.php', 'PdfHelper/PdfHelper.php',
+    'EncryptionHelper/EncryptionHelper.php',
     'PdfHelper/vendor/fpdf/fpdf.php', 'PdfHelper/vendor/fpdf/license.txt',
     'PdfHelper/vendor/fpdf/UPSTREAM.md',
     'PdfHelper/vendor/fpdf/font/helvetica.json',

@@ -19,3 +19,4 @@ require_once __DIR__ . '/LicenseHelper/LicenseHelper.php';
 require_once __DIR__ . '/ComponentHelper/ComponentHelper.php';
 require_once __DIR__ . '/CsvHelper/CsvHelper.php';
 require_once __DIR__ . '/PdfHelper/PdfHelper.php';
+require_once __DIR__ . '/EncryptionHelper/EncryptionHelper.php';

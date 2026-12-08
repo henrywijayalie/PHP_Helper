@@ -33,7 +33,7 @@ jobs:
                   assert z.testzip() is None
                   assert not any(PurePosixPath(n).suffix.lower() in {'.py','.pyc','.pyo','.pyw'} or '__pycache__' in n.lower().split('/') for n in names)
                   if label != 'license-vendor':
-                      for required in ('helper.php','CsvHelper/CsvHelper.php','PdfHelper/PdfHelper.php','PdfHelper/vendor/fpdf/fpdf.php','PdfHelper/vendor/fpdf/font/helvetica.json','PdfHelper/vendor/fpdf/license.txt'):
+                      for required in ('helper.php','EncryptionHelper/EncryptionHelper.php','CsvHelper/CsvHelper.php','PdfHelper/PdfHelper.php','PdfHelper/vendor/fpdf/fpdf.php','PdfHelper/vendor/fpdf/font/helvetica.json','PdfHelper/vendor/fpdf/license.txt'):
                           assert 'PHP_Helper/' + required in names, required
                   if label == 'runtime':
                       assert not any('/examples/license-server/' in n for n in names)
