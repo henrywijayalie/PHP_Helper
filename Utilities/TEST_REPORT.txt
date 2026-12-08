@@ -1,0 +1,64 @@
+PHP 8.4.24
+PASS date format 1
+PASS date format 2
+PASS date format 3
+PASS date invalid
+PASS leap day
+PASS year zero
+PASS date trailing
+PASS month clamp
+PASS negative month clamp
+PASS year overflow
+PASS day rollover
+PASS signed days
+PASS date words
+PASS day name
+PASS end month
+PASS decimal large add
+PASS decimal signed add
+PASS decimal subtract
+PASS decimal multiply
+PASS decimal compare
+PASS negative compare
+PASS negative zero
+PASS round half up
+PASS round half even down
+PASS round half even up
+PASS round carry
+PASS round down
+PASS formatted group
+PASS formatted no group
+PASS number words
+PASS reject float
+PASS reject scientific
+PASS overflow
+PASS UTF8 length
+PASS UTF8 substring
+PASS normalize name
+PASS mask
+PASS short mask
+PASS slug
+PASS HTML escape
+PASS edit distance
+PASS UTF8 distance
+PASS empty similarity
+PASS reject invalid UTF8
+PASS required zero
+PASS required false
+PASS required whitespace
+PASS integer reject float
+PASS decimal scale
+PASS email
+PASS invalid email
+PASS IPv6
+PASS URL scheme
+PASS URL credentials
+PASS valid URL
+PASS invalid date
+PASS mixed date delimiter
+PASS NIK syntax
+PASS strict enum
+PASS UTF8 field length
+PASS schema errors
+PASS unknown rule
+Summary: PASS 62 FAIL 0
