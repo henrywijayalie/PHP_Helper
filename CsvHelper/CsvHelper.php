@@ -155,6 +155,7 @@ final class CsvHelper
         if ($expectedColumns!==null && !$header) throw new InvalidArgumentException('Expected headers require header mode.');
         try {
             if ($expectedColumns!==null) {
+                if (!is_file($path) || !is_readable($path)) throw new RuntimeException('CSV file unavailable.');
                 $f=@fopen($path,'rb');
                 if ($f===false) throw new RuntimeException('Cannot read CSV file.');
                 try {
