@@ -10,7 +10,7 @@ Salin atau checkout seluruh struktur repository; jangan menyalin helper.php saja
 require_once __DIR__ . '/PHP_Helper/helper.php';
 ```
 
-Sesuaikan path dengan lokasi repository. Hub memuat sembilan modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
+Sesuaikan path dengan lokasi repository. Hub memuat sepuluh modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
 
 ```php
 require_once __DIR__ . '/PHP_Helper/helper.php';
@@ -53,6 +53,7 @@ $nasabah = db_select_one($pdo, 'nasabah', ['id' => 1]);
 | SessionHelper | V1 | Session login, idle/absolute timeout, guard UI/API, cookie dan logout | [API dan konfigurasi](docs/SessionHelper.md) |
 | EnvHelper | V1 | Konfigurasi file .env immutable, akses string/int/bool | [API dan format file](docs/EnvHelper.md) |
 | LicenseHelper | V3 | Online license check once after login, session gate | [API dan arsitektur](docs/LicenseHelper.md) |
+| ComponentHelper | V1 | Reusable form controls, scoped CSS, jQuery typed value API | [API dan contoh](docs/ComponentHelper.md) |
 
 ## Struktur
 
@@ -66,6 +67,14 @@ PHP_Helper/
   Example.php
   BulkCopyExample.php
   ProofOfConcept.php
+  ComponentHelper/
+    ComponentHelper.php
+    ComponentHelperTest.php
+    BrowserTest.py
+    TEST_REPORT.txt
+    assets/
+      component-helper.css
+      component-helper.js
   LogHelper/
     LogHelper.php
     LogHelperTest.php
@@ -102,10 +111,12 @@ PHP_Helper/
     SessionHelper.md
     EnvHelper.md
     LicenseHelper.md
+    ComponentHelper.md
   examples/
     login-crud/  # Login, dashboard, Master User CRUD (MySQL)
     license-server/  # Vendor only: generator and validation API
     license-client/  # Separate client-side example
+    component-demo/ # Standalone form controls demo
 ```
 
 Dokumen audit QueryHelper tetap berada di root untuk mempertahankan struktur V2 dan kompatibilitas runner yang ada.
@@ -119,6 +130,7 @@ php -l helper.php
 php HelperHubTest.php
 php LogHelper/LogHelperTest.php
 php EnvHelper/EnvHelperTest.php
+php ComponentHelper/ComponentHelperTest.php
 php LicenseHelper/LicenseHelperTest.php
 php SessionHelper/SessionHelperTest.php
 python SessionHelper/SessionHelperHttpTest.py
@@ -126,7 +138,7 @@ php Utilities/UtilitiesTest.php
 php QueryHelperTest.php
 ```
 
-HelperHubTest memeriksa loading sembilan modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
+HelperHubTest memeriksa loading sepuluh modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
 
 Laporan historis sebelum penambahan SessionHelper: loader dan smoke test non-database lulus 28 pemeriksaan pada PHP 8.4.24 CLI dengan salinan lokal QueryHelper V1 dan helper V1 lainnya. Checkout V2 gabungan belum dapat dieksekusi di lingkungan lokal tersebut karena akses GitHub langsung dan driver PDO tidak tersedia. Jalankan ulang test pada branch integrasi ini sebelum deployment. Status pengujian V2 asli ada pada laporan Codex, bukan bukti uji ulang integrasi.
 
@@ -153,6 +165,10 @@ Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual d
 ## License server (vendor only)
 
 [Generator dan API validasi](examples/license-server/README.md) berada di deployment vendor terpisah. Jangan menyalin folder vendor ke customer. [Contoh validator](examples/license-client/README.md) tidak membutuhkan signing/decryption keys. Aplikasi customer membaca license.lic di samping .env dan memanggil server HTTPS sekali setelah login berhasil; aktivitas berikutnya memeriksa hasil session. Jika license invalid atau server tidak tersedia, login dan logout tetap diizinkan, tetapi business access ditolak. V1/V2 token offline tidak kompatibel dan harus diterbitkan ulang.
+
+## Reusable UI components
+
+[ComponentHelper V1](docs/ComponentHelper.md) renders dropdown, date, datetime, radio, checkbox, and checkbox group with scoped CSS and consistent jQuery get/set/getData/validate/setOptions APIs. Frontend assets must be loaded explicitly using the application's local jQuery. [Demo](examples/component-demo/README.md). Tests: 23 PHP + 21 Chromium checks passed. Existing login CRUD UI is unchanged.
 
 ## Dokumen teknis
 
