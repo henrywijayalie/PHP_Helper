@@ -5,11 +5,9 @@ require_once dirname(__DIR__, 2) . '/helper.php';
 
 // Explicit demo configuration; never expose PHP errors to the browser.
 ini_set('display_errors', '0');
-$logRoot = getenv('APP_LOG_ROOT');
-$logger = $logRoot !== false && $logRoot !== ''
-    ? LogHelper::register(__DIR__, $logRoot, redact: static fn (string $message): string => 'Runtime message omitted.')
-    : null;
-set_exception_handler(static function (Throwable $e) use ($logger): void {
+ini_set('zend.exception_ignore_args', '1');
+$logger = null;
+set_exception_handler(static function (Throwable $e) use (&$logger): void {
     if ($logger === null || !$logger->exception($e)) {
         error_log('Login CRUD sample: ' . $e::class);
     }
@@ -24,26 +22,48 @@ set_exception_handler(static function (Throwable $e) use ($logger): void {
     echo 'An internal error occurred.';
 });
 
-function envRequired(string $name): string {
-    $value = getenv($name);
-    if ($value === false || $value === '') {
-        throw new RuntimeException('Missing required configuration: ' . $name);
+function config(): EnvHelper {
+    static $config = null;
+    return $config ??= EnvHelper::load(__DIR__ . '/.env');
+}
+
+$config = config();
+$appEnv = $config->get('APP_ENV', 'production');
+if (!in_array($appEnv, ['development', 'production'], true)) {
+    throw new InvalidArgumentException('Invalid APP_ENV.');
+}
+$logRoot = $config->get('APP_LOG_ROOT', '');
+if ($logRoot !== '') {
+    $realLog = realpath($logRoot);
+    $public = realpath(__DIR__ . '/public');
+    if ($realLog === false || $public === false || !is_dir($realLog) || !is_writable($realLog)) {
+        throw new InvalidArgumentException('APP_LOG_ROOT must be an existing writable directory.');
     }
-    return $value;
+    $logPath = str_replace('\\', '/', $realLog);
+    $publicPath = str_replace('\\', '/', $public);
+    if (PHP_OS_FAMILY === 'Windows') {
+        $logPath = strtolower($logPath);
+        $publicPath = strtolower($publicPath);
+    }
+    if ($logPath === $publicPath || str_starts_with($logPath, $publicPath . '/')) {
+        throw new InvalidArgumentException('APP_LOG_ROOT must be outside public.');
+    }
+    $logger = LogHelper::register(__DIR__, $realLog, redact: static fn (string $message): string => 'Runtime message omitted.');
 }
 
 function db(): PDO {
     static $pdo = null;
     if ($pdo === null) {
-        $host = getenv('DB_HOST') ?: '127.0.0.1';
-        $port = getenv('DB_PORT') ?: '3306';
-        $name = envRequired('DB_NAME');
-        if (!preg_match('/\A[A-Za-z0-9_.-]+\z/', $host) || !ctype_digit($port)
-            || (int)$port < 1 || (int)$port > 65535 || !preg_match('/\A[A-Za-z0-9_]+\z/', $name)) {
+        $cfg = config();
+        $host = $cfg->get('DB_HOST', '127.0.0.1');
+        $port = $cfg->getInt('DB_PORT', 3306);
+        $name = $cfg->required('DB_NAME');
+        if (!preg_match('/\A[A-Za-z0-9_.-]+\z/', $host)
+            || $port < 1 || $port > 65535 || !preg_match('/\A[A-Za-z0-9_]+\z/', $name)) {
             throw new InvalidArgumentException('Invalid database configuration.');
         }
         $pdo = new PDO("mysql:host=$host;port=$port;dbname=$name;charset=utf8mb4",
-            envRequired('DB_USER'), envRequired('DB_PASSWORD'), [
+            $cfg->required('DB_USER'), $cfg->required('DB_PASSWORD', $cfg->get('APP_ENV', 'production') === 'development'), [
                 PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
                 PDO::ATTR_EMULATE_PREPARES => false,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
@@ -57,8 +77,20 @@ function startWeb(): bool {
     header('X-Content-Type-Options: nosniff');
     header('Referrer-Policy: no-referrer');
     header("Content-Security-Policy: default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'");
-    $mode = getenv('APP_LOCAL_HTTP');
-    return SessionHelper::start(secure: $mode !== '1', name: 'PHHELPERDEMO', loginRedirect: '/login.php');
+    $cfg = config();
+    $secure = $cfg->getBool('SESSION_SECURE', true);
+    if (!$secure && ($cfg->get('APP_ENV', 'production') !== 'development'
+        || !in_array($_SERVER['REMOTE_ADDR'] ?? '', ['127.0.0.1', '::1'], true))) {
+        throw new LogicException('Insecure cookies require loopback development.');
+    }
+    return SessionHelper::start(
+        idleTimeout: $cfg->getInt('SESSION_IDLE_TIMEOUT', 900),
+        absoluteTimeout: $cfg->getInt('SESSION_ABSOLUTE_TIMEOUT', 28800),
+        secure: $secure,
+        sameSite: $cfg->get('SESSION_SAMESITE', 'Lax'),
+        name: $cfg->get('SESSION_NAME', 'PHHELPERDEMO'),
+        loginRedirect: '/login.php'
+    );
 }
 
 function redirect(string $path): never {
