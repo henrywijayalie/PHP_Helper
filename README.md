@@ -10,7 +10,7 @@ Salin atau checkout seluruh struktur repository; jangan menyalin helper.php saja
 require_once __DIR__ . '/PHP_Helper/helper.php';
 ```
 
-Sesuaikan path dengan lokasi repository. Hub memuat tujuh modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
+Sesuaikan path dengan lokasi repository. Hub memuat delapan modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
 
 ```php
 require_once __DIR__ . '/PHP_Helper/helper.php';
@@ -51,6 +51,7 @@ $nasabah = db_select_one($pdo, 'nasabah', ['id' => 1]);
 | StringHelper | V1 | UTF-8, masking, escaping, kemiripan | [API dan contoh](docs/StringHelper.md) |
 | ValidationHelper | V1 | Validasi individual dan schema | [API dan contoh](docs/ValidationHelper.md) |
 | SessionHelper | V1 | Session login, idle/absolute timeout, guard UI/API, cookie dan logout | [API dan konfigurasi](docs/SessionHelper.md) |
+| EnvHelper | V1 | Konfigurasi file .env immutable, akses string/int/bool | [API dan format file](docs/EnvHelper.md) |
 
 ## Struktur
 
@@ -68,6 +69,10 @@ PHP_Helper/
     LogHelper.php
     LogHelperTest.php
     README.md
+    TEST_REPORT.txt
+  EnvHelper/
+    EnvHelper.php
+    EnvHelperTest.php
     TEST_REPORT.txt
   SessionHelper/
     SessionHelper.php
@@ -90,6 +95,7 @@ PHP_Helper/
     StringHelper.md
     ValidationHelper.md
     SessionHelper.md
+    EnvHelper.md
   examples/
     login-crud/  # Login, dashboard, Master User CRUD (MySQL)
 ```
@@ -104,21 +110,36 @@ Jalankan dari root repository:
 php -l helper.php
 php HelperHubTest.php
 php LogHelper/LogHelperTest.php
+php EnvHelper/EnvHelperTest.php
 php SessionHelper/SessionHelperTest.php
 python SessionHelper/SessionHelperHttpTest.py
 php Utilities/UtilitiesTest.php
 php QueryHelperTest.php
 ```
 
-HelperHubTest memeriksa loading tujuh modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
+HelperHubTest memeriksa loading delapan modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
 
 Laporan historis sebelum penambahan SessionHelper: loader dan smoke test non-database lulus 28 pemeriksaan pada PHP 8.4.24 CLI dengan salinan lokal QueryHelper V1 dan helper V1 lainnya. Checkout V2 gabungan belum dapat dieksekusi di lingkungan lokal tersebut karena akses GitHub langsung dan driver PDO tidak tersedia. Jalankan ulang test pada branch integrasi ini sebelum deployment. Status pengujian V2 asli ada pada laporan Codex, bukan bukti uji ulang integrasi.
 
 SessionHelper V1 diuji secara lokal: 46 CLI dan 11 HTTP PASS pada PHP 8.4.24. Integration test hub yang diperluas perlu dijalankan ulang terhadap checkout lengkap. [Laporan SessionHelper](SessionHelper/TEST_REPORT.txt).
 
+EnvHelper V1: 40 PASS, 0 FAIL pada PHP 8.4.24 CLI. [Laporan](EnvHelper/TEST_REPORT.txt).
+
+## Konfigurasi aplikasi web
+
+Gunakan file .env lokal di luar document root, bukan environment variable OS:
+
+```php
+$config = EnvHelper::load(__DIR__ . '/.env');
+$host = $config->required('DB_HOST');
+$port = $config->getInt('DB_PORT', 3306);
+```
+
+Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual diabaikan Git; commit hanya .env.example. Runner audit QueryHelper historis tetap dipertahankan sesuai baseline Codex.
+
 ## Mini project: Login & Master User
 
-[Contoh aplikasi MySQL](examples/login-crud/README.md) menyediakan login, Dashboard, Master User CRUD, logout, schema MySQL 8.x, pembuatan admin, dan runner HTTP end-to-end. Seluruh helper dimuat melalui helper.php. MySQL end-to-end belum diuji pada environment pembuat karena pdo_mysql dan server MySQL tidak tersedia.
+[Contoh aplikasi MySQL](examples/login-crud/README.md) menyediakan login, Dashboard, Master User CRUD, logout, schema MySQL 8.x, pembuatan admin, dan runner HTTP end-to-end. Seluruh helper dimuat melalui helper.php. Konfigurasi aplikasi dibaca dari .env dan password admin dimasukkan melalui stdin. MySQL end-to-end belum diuji pada environment pembuat karena pdo_mysql dan server MySQL tidak tersedia.
 
 ## Dokumen teknis
 
