@@ -1,0 +1,19 @@
+PASS no native warning duplication or helper deprecation
+PASS UI source isolation
+PASS backend native and user warning
+PASS API notice
+PASS respects error_reporting and @
+PASS newline escaped
+PASS caught exception explicit log
+PASS native format
+PASS fatal shutdown routing and exit preserved
+PASS mirrored directory
+PASS previous error handler preserved
+PASS write failure falls back to native PHP
+PASS included parse error routed
+PASS optional redaction
+PASS external file routed to fallback
+PASS optional capture suppressed warnings
+PASS concurrent append 4 x 40 entries
+PASS user fatal logged once
+PASS 18 | FAIL 0
