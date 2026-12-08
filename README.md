@@ -12,7 +12,7 @@ Salin atau checkout seluruh struktur repository; jangan menyalin helper.php saja
 require_once __DIR__ . '/PHP_Helper/helper.php';
 ```
 
-Sesuaikan path dengan lokasi repository. Hub memuat sebelas modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
+Sesuaikan path dengan lokasi repository. Hub memuat dua belas modul dengan require_once dan path __DIR__, tanpa koneksi, output, registrasi log otomatis, perubahan timezone, atau konfigurasi aplikasi. Penggunaan standalone setiap modul tetap didukung.
 
 ```php
 require_once __DIR__ . '/PHP_Helper/helper.php';
@@ -58,6 +58,8 @@ $nasabah = db_select_one($pdo, 'nasabah', ['id' => 1]);
 | ComponentHelper | V1 | Reusable form controls, scoped CSS, jQuery typed value API | [API dan contoh](docs/ComponentHelper.md) |
 
 | CsvHelper | V1 | Streaming CSV import/export | [API dan contoh](docs/CsvHelper.md) |
+
+| PdfHelper | V1 | PDF reports via bundled FPDF 1.9.0 | [API dan contoh](docs/PdfHelper.md) |
 
 ## Struktur
 
@@ -142,7 +144,7 @@ php Utilities/UtilitiesTest.php
 php QueryHelperTest.php
 ```
 
-HelperHubTest memeriksa loading sebelas modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
+HelperHubTest memeriksa loading dua belas modul, 16 fungsi QueryHelper, repeat inclusion, tidak adanya output, timezone/error handler, serta operasi dasar utilitas. Smoke test SQLite CRUD dijalankan apabila driver tersedia; jika tidak, dilaporkan NOT TESTED. Test runner masing-masing tetap merupakan pemeriksaan yang lebih lengkap.
 
 Laporan historis sebelum penambahan SessionHelper: loader dan smoke test non-database lulus 28 pemeriksaan pada PHP 8.4.24 CLI dengan salinan lokal QueryHelper V1 dan helper V1 lainnya. Checkout V2 gabungan belum dapat dieksekusi di lingkungan lokal tersebut karena akses GitHub langsung dan driver PDO tidak tersedia. Jalankan ulang test pada branch integrasi ini sebelum deployment. Status pengujian V2 asli ada pada laporan Codex, bukan bukti uji ulang integrasi.
 
@@ -177,6 +179,10 @@ Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual d
 ## CSV
 
 [CsvHelper](docs/CsvHelper.md) menyediakan export streaming dan import CSV native. [Demo](examples/csv-demo/public/index.php). Pengembangan setelah release 1.0.0-rc.1, belum termasuk ZIP RC.
+
+## PDF
+
+[PdfHelper](docs/PdfHelper.md) creates reports with tables, pagination and local images. [Demo](examples/pdf-demo/public/index.php). No Composer; bundled FPDF license retained. Development after RC, not part of the published release.
 
 ## Dokumen teknis
 

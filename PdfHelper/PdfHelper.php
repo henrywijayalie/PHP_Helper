@@ -30,7 +30,7 @@ final class PdfHelper
             public string $reportFooter='';
             public string $watermark='';
             public bool $pageNumber=true;
-            public string $totalAlias='';
+            
             public function Header() {
                 if ($this->watermark!=='') {
                     $this->SetFont('Helvetica','B',25);
@@ -56,7 +56,7 @@ final class PdfHelper
                 $this->Cell(0,5,$this->reportFooter,0,0,'L');
                 if ($this->pageNumber) {
                     $this->SetY(-12);
-                    $this->Cell(0,5,'Page '.$this->PageNo().' / '.$this->totalAlias,0,0,'R');
+                    $this->Cell(0,5,'Page '.$this->PageNo(),0,0,'R');
                 }
             }
         };
@@ -65,8 +65,6 @@ final class PdfHelper
         $p->SetMargins($margin,$margin,$margin);
         $p->SetAutoPageBreak(false,18);
         $p->SetFont('Helvetica','',10);
-        $p->totalAlias='PH_TOTAL_'.bin2hex(random_bytes(8));
-        $p->AliasNbPages($p->totalAlias);
         $p->SetCreator('PHP_Helper PdfHelper V1');
         return $obj;
     }
@@ -95,7 +93,7 @@ final class PdfHelper
     {
         $v=self::encode($s);
         $this->pdf->SetFont('Helvetica',$style,$size);
-        if (str_contains($v,"\n") || $this->pdf->GetStringWidth($v)>$max-2) throw new InvalidArgumentException('Single-line PDF label too wide.');
+        if (str_contains($v,"\n") || ($v!=='' && $this->pdf->GetStringWidth($v)>$max-2)) throw new InvalidArgumentException('Single-line PDF label too wide.');
         return $v;
     }
     public function addHeader(string $text): self
