@@ -1,117 +1,73 @@
 <?php
-
 declare(strict_types=1);
 
-/** Offline, expiry-only license verification. Loading this file has no side effects. */
+/** Online-only license validator. No decryption or issuing keys on customer servers. */
 final class LicenseHelper
 {
-    private const MAX_LICENSE = 8192;
-    private const MAX_KEY = 16384;
-
-    /** @internal Shared signing format, independent of JSON field order. */
-    public static function signingPayload(string $expiresOn): string
+    private const MAX_TOKEN = 1024;
+    private static function result(string $status, ?int $expiresAt=null, ?string $expiresOn=null): array
     {
-        if (!preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/', $expiresOn, $m)
-            || !checkdate((int)$m[2], (int)$m[3], (int)$m[1])) {
-            throw new InvalidArgumentException('Invalid license expiry date.');
-        }
-        return "PHP_HELPER_LICENSE_V1\n" . $expiresOn;
+        return ['valid'=>$status === 'VALID','status'=>$status,'expiresAt'=>$expiresAt,'expiresOn'=>$expiresOn];
     }
-
-    /** @return array{valid:bool,status:string,expiresOn:?string} */
-    private static function result(string $status, ?string $expiresOn = null): array
+    public static function token(string $contents): ?string
     {
-        return ['valid' => $status === 'VALID', 'status' => $status, 'expiresOn' => $expiresOn];
+        $token = rtrim($contents, "\r\n");
+        if ($token === '' || strlen($token)>self::MAX_TOKEN) return null;
+        $raw = base64_decode($token, true);
+        return $raw !== false && base64_encode($raw)===$token && str_starts_with($raw,'PHL3') && strlen($raw)>32 ? $token : null;
     }
-
-    /** Verify signed JSON. The last valid day is inclusive in the specified timezone. */
-    public static function verify(
-        string $license,
-        string $publicKeyPem,
-        string $timezone = 'Asia/Jakarta',
-        ?DateTimeImmutable $now = null,
-    ): array {
-        if (!extension_loaded('openssl') || strlen($publicKeyPem) > self::MAX_KEY) {
-            return self::result('CONFIG_ERROR');
-        }
+    /** Call only after successful credential authentication; no automatic retry. */
+    public static function validateAtLogin(string $path, string $serverUrl): array
+    {
+        if ($path === '' || str_contains($path,'://') || str_contains($path,"\0") || is_link($path)) return self::result('CONFIG_ERROR');
+        if (!is_file($path)) return self::result('MISSING');
+        $raw = @file_get_contents($path,false,null,0,self::MAX_TOKEN+3);
+        $token = is_string($raw) && strlen($raw)<=self::MAX_TOKEN+2 ? self::token($raw) : null;
+        if ($token === null) return self::result('INVALID');
+        $url = parse_url($serverUrl);
+        if (!is_array($url) || ($url['scheme']??'')!=='https' || empty($url['host'])
+            || isset($url['user']) || isset($url['pass']) || isset($url['fragment']) || isset($url['query'])
+            || !filter_var($serverUrl,FILTER_VALIDATE_URL) || preg_match('/[\x00-\x20\x7F]/',$serverUrl)) return self::result('CONFIG_ERROR');
+        if (!extension_loaded('openssl') || !filter_var(ini_get('allow_url_fopen'),FILTER_VALIDATE_BOOLEAN)) return self::result('CONFIG_ERROR');
+        $context = stream_context_create([
+            'http'=>['method'=>'POST','header'=>"Content-Type: application/json\r\nAccept: application/json\r\nConnection: close\r\nCache-Control: no-store\r\n",
+                'content'=>json_encode(['token'=>$token],JSON_THROW_ON_ERROR),'timeout'=>5.0,'follow_location'=>0,'max_redirects'=>0,'ignore_errors'=>true,'protocol_version'=>1.1],
+            'ssl'=>['verify_peer'=>true,'verify_peer_name'=>true,'allow_self_signed'=>false],
+        ]);
         try {
-            $zone = new DateTimeZone($timezone);
-            $key = openssl_pkey_get_public($publicKeyPem);
-            $details = $key === false ? false : openssl_pkey_get_details($key);
-            if ($details === false || $details['type'] !== OPENSSL_KEYTYPE_RSA || $details['bits'] < 2048 || $details['bits'] > 8192) {
-                return self::result('CONFIG_ERROR');
-            }
-        } catch (Throwable) {
-            return self::result('CONFIG_ERROR');
-        }
-        if (strlen($license) > self::MAX_LICENSE) {
-            return self::result('INVALID');
-        }
+            $stream = @fopen($serverUrl,'rb',false,$context);
+            if ($stream===false) return self::result('SERVER_UNAVAILABLE');
+            try {
+                $body=stream_get_contents($stream,4097);
+                $meta=stream_get_meta_data($stream);
+            } finally { fclose($stream); }
+            if (($meta['timed_out']??true) || !is_string($body) || strlen($body)>4096
+                || !preg_match('~^HTTP/\S+ 200(?: |$)~',$meta['wrapper_data'][0]??'')) return self::result('SERVER_UNAVAILABLE');
+            return self::acceptResponse($body);
+        } catch (Throwable) { return self::result('SERVER_UNAVAILABLE'); }
+    }
+    /** Internal response parser; only call with authenticated HTTPS server response. */
+    public static function acceptResponse(string $body): array
+    {
         try {
-            $data = json_decode($license, true, 4, JSON_THROW_ON_ERROR);
-            if (!is_array($data) || count($data) !== 3 || ($data['version'] ?? null) !== 1
-                || !is_string($data['expires_on'] ?? null) || !is_string($data['signature'] ?? null)) {
-                return self::result('INVALID');
-            }
-            $payload = self::signingPayload($data['expires_on']);
-            $signature = base64_decode($data['signature'], true);
-            if ($signature === false || base64_encode($signature) !== $data['signature']
-                || strlen($signature) !== intdiv($details['bits'] + 7, 8)) {
-                return self::result('INVALID');
-            }
-            $verified = openssl_verify($payload, $signature, $key, OPENSSL_ALGO_SHA256);
-            if ($verified !== 1) {
-                return self::result($verified === 0 ? 'INVALID' : 'CONFIG_ERROR');
-            }
-            $today = ($now ?? new DateTimeImmutable('now', $zone))->setTimezone($zone)->format('Y-m-d');
-            return self::result(strcmp($today, $data['expires_on']) <= 0 ? 'VALID' : 'EXPIRED', $data['expires_on']);
-        } catch (Throwable) {
-            return self::result('INVALID');
-        }
+            $r=json_decode($body,true,4,JSON_THROW_ON_ERROR);
+            if (!is_array($r) || !is_bool($r['valid']??null) || !is_string($r['status']??null)) return self::result('SERVER_UNAVAILABLE');
+            if ($r['valid']===false && in_array($r['status'],['UNREGISTERED','REVOKED','NOT_YET_VALID','EXPIRED','INVALID'],true)) return self::result($r['status']);
+            if ($r['valid']!==true || $r['status']!=='VALID') return self::result('SERVER_UNAVAILABLE');
+            $checked=self::sessionStatus($r);
+            return $checked['status']==='INVALID_SESSION' ? self::result('SERVER_UNAVAILABLE') : $checked;
+        } catch (Throwable) { return self::result('SERVER_UNAVAILABLE'); }
     }
-
-    /** Paths are trusted local configuration, never request parameters. */
-    public static function verifyFile(
-        string $licensePath,
-        string $publicKeyPath,
-        string $timezone = 'Asia/Jakarta',
-        ?DateTimeImmutable $now = null,
-    ): array {
-        $key = self::readLocal($publicKeyPath, self::MAX_KEY);
-        if ($key === null) {
-            return self::result('CONFIG_ERROR');
-        }
-        if (!self::localPath($licensePath)) {
-            return self::result('INVALID');
-        }
-        if (!is_file($licensePath)) {
-            return self::result('MISSING');
-        }
-        $license = self::readLocal($licensePath, self::MAX_LICENSE);
-        return $license === null ? self::result('INVALID') : self::verify($license, $key, $timezone, $now);
-    }
-
-    private static function localPath(string $path): bool
+    /** No network and no file reads. Cached authorization belongs in server-side session. */
+    public static function sessionStatus(mixed $cached, ?int $now=null): array
     {
-        return $path !== '' && !str_contains($path, "\0") && !str_contains($path, '://');
-    }
-
-    private static function readLocal(string $path, int $limit): ?string
-    {
-        if (!self::localPath($path) || !is_file($path) || !is_readable($path)) {
-            return null;
-        }
-        $content = @file_get_contents($path, false, null, 0, $limit + 1);
-        return is_string($content) && strlen($content) <= $limit ? $content : null;
-    }
-
-    /** Optional guard: caller handles exception and selects its UI/API response. */
-    public static function requireValidFile(string $licensePath, string $publicKeyPath, string $timezone = 'Asia/Jakarta'): array
-    {
-        $result = self::verifyFile($licensePath, $publicKeyPath, $timezone);
-        if (!$result['valid']) {
-            throw new RuntimeException('Application license: ' . $result['status']);
-        }
-        return $result;
+        if (!is_array($cached) || !is_bool($cached['valid']??null) || !is_string($cached['status']??null)) return self::result('INVALID_SESSION');
+        if ($cached['valid']===false && in_array($cached['status'],['MISSING','INVALID','CONFIG_ERROR','SERVER_UNAVAILABLE','UNREGISTERED','REVOKED','NOT_YET_VALID','EXPIRED','INVALID_SESSION'],true)) return self::result($cached['status']);
+        if ($cached['valid']!==true || $cached['status']!=='VALID' || !is_int($cached['expiresAt']??null) || !is_string($cached['expiresOn']??null)) return self::result('INVALID_SESSION');
+        try {
+            $date=DateTimeImmutable::createFromFormat('!Y-m-d',$cached['expiresOn'],new DateTimeZone('Asia/Jakarta'));
+            if ($date===false || $date->format('Y-m-d')!==$cached['expiresOn'] || $date->modify('+1 day')->getTimestamp()!==$cached['expiresAt']) return self::result('INVALID_SESSION');
+        } catch (Throwable) { return self::result('INVALID_SESSION'); }
+        return self::result(($now??time()) >= $cached['expiresAt'] ? 'EXPIRED':'VALID',$cached['expiresAt'],$cached['expiresOn']);
     }
 }
