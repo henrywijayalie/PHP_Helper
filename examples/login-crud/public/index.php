@@ -1,6 +1,6 @@
 <?php
 declare(strict_types=1);
-require_once dirname(__DIR__) . '/bootstrap.php';
+require_once __DIR__ . '/_bootstrap.php';
 startWeb();
 $actor = currentUser();
 $actorId = (int)$actor['id'];
@@ -122,7 +122,7 @@ $editing = isset($edit['id']);
 ?>
 <section class="panel">
 <h2><?= $editing ? 'Edit User' : 'Tambah User' ?></h2>
-<form method="post" action="/index.php?menu=users" class="user-form">
+<form method="post" action="<?= h(appUrl('/index.php?menu=users')) ?>" class="user-form">
 <input type="hidden" name="csrf" value="<?= h(csrf()) ?>">
 <input type="hidden" name="action" value="<?= $editing ? 'update' : 'create' ?>">
 <?php if ($editing): ?><input type="hidden" name="id" value="<?= h($edit['id']) ?>"><?php endif; ?>
@@ -132,21 +132,21 @@ $editing = isset($edit['id']);
 <label>Status <select name="active"><option value="1" <?= (int)($edit['active'] ?? 1) === 1 ? 'selected' : '' ?>>Aktif</option><option value="0" <?= (int)($edit['active'] ?? 1) === 0 ? 'selected' : '' ?>>Nonaktif</option></select></label>
 <label>Password <?= $editing ? '(kosongkan jika tidak berubah)' : '' ?> <input name="password" type="password" autocomplete="new-password" <?= $editing ? '' : 'required' ?>></label>
 <button>Simpan</button>
-<?php if ($editing): ?><a href="/index.php?menu=users">Batal</a><?php endif; ?>
+<?php if ($editing): ?><a href="<?= h(appUrl('/index.php?menu=users')) ?>">Batal</a><?php endif; ?>
 </form></section>
 <section class="panel table-wrap"><h2>Daftar User</h2>
 <table><thead><tr><th>ID</th><th>Username</th><th>Nama</th><th>Role</th><th>Status</th><th>Aksi</th></tr></thead><tbody>
 <?php foreach ($rows['data'] as $row): ?>
 <tr><td><?= h($row['id']) ?></td><td><?= h($row['username']) ?></td><td><?= h($row['full_name']) ?></td><td><?= h($row['role']) ?></td><td><?= (int)$row['active'] === 1 ? 'Aktif' : 'Nonaktif' ?></td><td class="actions">
-<a href="/index.php?menu=users&amp;edit=<?= h($row['id']) ?>">Edit</a>
+<a href="<?= h(appUrl('/index.php?menu=users&edit=' . $row['id'])) ?>">Edit</a>
 <?php if ((int)$row['id'] !== $actorId): ?>
-<form method="post" action="/index.php?menu=users"><input type="hidden" name="csrf" value="<?= h(csrf()) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= h($row['id']) ?>"><label class="confirm"><input type="checkbox" name="confirm" value="1" required> Konfirmasi</label><button class="danger">Hapus</button></form>
+<form method="post" action="<?= h(appUrl('/index.php?menu=users')) ?>"><input type="hidden" name="csrf" value="<?= h(csrf()) ?>"><input type="hidden" name="action" value="delete"><input type="hidden" name="id" value="<?= h($row['id']) ?>"><label class="confirm"><input type="checkbox" name="confirm" value="1" required> Konfirmasi</label><button class="danger">Hapus</button></form>
 <?php endif; ?>
 </td></tr>
 <?php endforeach; ?>
 </tbody></table>
 <p>Total: <?= h($rows['totalRecords']) ?> · Halaman <?= h($page) ?></p>
-<?php if ($rows['hasPreviousPage']): ?><a href="/index.php?menu=users&amp;page=<?= h($page-1) ?>">Sebelumnya</a><?php endif; ?>
-<?php if ($rows['hasNextPage']): ?><a href="/index.php?menu=users&amp;page=<?= h($page+1) ?>">Berikutnya</a><?php endif; ?>
+<?php if ($rows['hasPreviousPage']): ?><a href="<?= h(appUrl('/index.php?menu=users&page=' . ($page-1))) ?>">Sebelumnya</a><?php endif; ?>
+<?php if ($rows['hasNextPage']): ?><a href="<?= h(appUrl('/index.php?menu=users&page=' . ($page+1))) ?>">Berikutnya</a><?php endif; ?>
 </section>
 <?php pageEnd(); ?>
