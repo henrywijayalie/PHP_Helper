@@ -35,17 +35,21 @@ if (!in_array($appEnv, ['development', 'production'], true)) {
 $logRoot = $config->get('APP_LOG_ROOT', '');
 if ($logRoot !== '') {
     $realLog = realpath($logRoot);
-    $public = realpath(__DIR__ . '/public');
+    $public = realpath(defined('DEMO_PUBLIC_ROOT') ? DEMO_PUBLIC_ROOT : __DIR__ . '/public');
+    $documentRoot = isset($_SERVER['DOCUMENT_ROOT']) && $_SERVER['DOCUMENT_ROOT'] !== '' ? realpath($_SERVER['DOCUMENT_ROOT']) : false;
     if ($realLog === false || $public === false || !is_dir($realLog) || !is_writable($realLog)) {
         throw new InvalidArgumentException('APP_LOG_ROOT must be an existing writable directory.');
     }
     $logPath = str_replace('\\', '/', $realLog);
     $publicPath = str_replace('\\', '/', $public);
+    $documentPath = $documentRoot !== false ? rtrim(str_replace('\\', '/', $documentRoot), '/') : null;
     if (PHP_OS_FAMILY === 'Windows') {
         $logPath = strtolower($logPath);
         $publicPath = strtolower($publicPath);
+        $documentPath = $documentPath === null ? null : strtolower($documentPath);
     }
-    if ($logPath === $publicPath || str_starts_with($logPath, $publicPath . '/')) {
+    if ($logPath === $publicPath || str_starts_with($logPath, $publicPath . '/')
+        || ($documentPath !== null && ($logPath === $documentPath || str_starts_with($logPath, $documentPath . '/')))) {
         throw new InvalidArgumentException('APP_LOG_ROOT must be outside public.');
     }
     $logger = LogHelper::register(__DIR__, $realLog, redact: static fn (string $message): string => 'Runtime message omitted.');
@@ -72,6 +76,39 @@ function db(): PDO {
     return $pdo;
 }
 
+function appUrl(string $path): string {
+    $base = config()->get('APP_BASE_PATH', '');
+    if ($base !== '' && (!preg_match('~\A(?:/[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*)+\z~', $base))) {
+        throw new InvalidArgumentException('Invalid APP_BASE_PATH.');
+    }
+    if (!str_starts_with($path, '/') || str_starts_with($path, '//')) {
+        throw new InvalidArgumentException('Invalid application route.');
+    }
+    return $base . $path;
+}
+
+function installationOpen(PDO $pdo, bool $lock = false): bool {
+    $stmt = db_query($pdo, 'SELECT installed_at FROM app_installation WHERE id = 1' . ($lock ? ' FOR UPDATE' : ''));
+    try { $row = $stmt->fetch(PDO::FETCH_ASSOC); } finally { $stmt->closeCursor(); }
+    return $row !== false && $row['installed_at'] === null && db_count($pdo, 'users') === 0;
+}
+
+/** Both web and optional CLI installer use the same transactional one-time lock. */
+function createFirstAdmin(string $username, string $fullName, #[SensitiveParameter] string $password): void {
+    db_transaction(db(), static function (PDO $pdo) use ($username, $fullName, $password): void {
+        if (!installationOpen($pdo, true)) {
+            throw new DomainException('Installation is closed.');
+        }
+        db_insert($pdo, 'users', [
+            'username'=>$username, 'full_name'=>$fullName, 'role'=>'ADMIN', 'active'=>1,
+            'password_hash'=>password_hash($password, PASSWORD_DEFAULT),
+        ]);
+        if (db_execute($pdo, 'UPDATE app_installation SET installed_at = CURRENT_TIMESTAMP WHERE id = 1 AND installed_at IS NULL', [], ['warningPolicy'=>'ERROR']) !== 1) {
+            throw new RuntimeException('Cannot complete installation.');
+        }
+    });
+}
+
 function startWeb(): bool {
     header('Cache-Control: no-store');
     header('X-Content-Type-Options: nosniff');
@@ -89,12 +126,13 @@ function startWeb(): bool {
         secure: $secure,
         sameSite: $cfg->get('SESSION_SAMESITE', 'Lax'),
         name: $cfg->get('SESSION_NAME', 'PHHELPERDEMO'),
-        loginRedirect: '/login.php'
+        cookiePath: appUrl('/'),
+        loginRedirect: appUrl('/login.php')
     );
 }
 
 function redirect(string $path): never {
-    header('Location: ' . $path, true, 303);
+    header('Location: ' . appUrl($path), true, 303);
     exit;
 }
 function failRequest(int $status, string $message): never {
@@ -166,13 +204,13 @@ function validateUser(string $username, string $fullName, string $role, string $
 }
 function pageStart(string $title, ?array $user = null): void {
     echo '<!doctype html><html lang="id"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'
-        . h($title) . '</title><link rel="stylesheet" href="/style.css"></head><body>';
+        . h($title) . '</title><link rel="stylesheet" href="' . h(appUrl('/style.css')) . '"></head><body>';
     if ($user !== null) {
-        echo '<header><strong>PHP Helper Demo</strong><nav><a href="/index.php">Dashboard</a>';
+        echo '<header><strong>PHP Helper Demo</strong><nav><a href="' . h(appUrl('/index.php')) . '">Dashboard</a>';
         if ($user['role'] === 'ADMIN') {
-            echo '<a href="/index.php?menu=users">Master User</a>';
+            echo '<a href="' . h(appUrl('/index.php?menu=users')) . '">Master User</a>';
         }
-        echo '</nav><span>' . h($user['full_name']) . '</span><form method="post" action="/index.php"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="' . h(csrf()) . '"><button>Logout</button></form></header>';
+        echo '</nav><span>' . h($user['full_name']) . '</span><form method="post" action="' . h(appUrl('/index.php')) . '"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="' . h(csrf()) . '"><button>Logout</button></form></header>';
     }
     echo '<main><h1>' . h($title) . '</h1>';
 }
