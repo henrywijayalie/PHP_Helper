@@ -1,51 +1,18 @@
-# PHP_Helper 1.0.0-rc.1
+# PHP_Helper 1.0.0-rc.2 — prepared candidate, not yet published
 
-Tanggal: 8 Desember 2026. Basis: feature/component-helper @ a184ac6f2f45b3056599ddab379fc8b3cf5e629c.
+Basis: integrated main at 5edddf1b31dfafc8aefcafdfae3ed67bcf5e326f, with CsvHelper V1 and PdfHelper V1.
+All 12 helpers included (QueryHelper V2, LicenseHelper V3, and Log/Date/Number/String/Validation/Session/Env/Component/CSV/PDF V1).
 
-**Release candidate**: full integrated source for local/staging use; not production banking certification. Keep main unchanged pending review. GitHub Actions is intended to build and publish the prerelease only after its gate passes. A source archive is not evidence that the gate passed.
+## Distribution
+- PHP_Helper-1.0.0-rc.2-full.zip: all 12 helpers, documentation, PHP developer tests, six examples and vendor materials. No Python files or packaging tooling.
+- PHP_Helper-1.0.0-rc.2-runtime.zip: all 12 runtime helpers, bundled FPDF engine/license/font definitions, CSS/JS, customer examples and docs. No license issuer, vendor server, Python or developer test runners.
+- PHP_Helper-1.0.0-rc.2-license-vendor.zip: separate vendor server, generator, schema and EnvHelper. No Python.
+- SHA256SUMS.txt: hashes for all three ZIPs.
 
-## Included helpers
-
-| Helper | Version |
-|---|---|
-| QueryHelper | V2 |
-| LogHelper | V1 |
-| DateHelper | V1 |
-| NumberHelper | V1 |
-| StringHelper | V1 |
-| ValidationHelper | V1 |
-| SessionHelper | V1 |
-| EnvHelper | V1 |
-| LicenseHelper | V3 |
-| ComponentHelper | V1 |
-
-## Release packages
-
-- PHP_Helper-1.0.0-rc.1-full.zip — full source, all 10 helpers, docs, developer tests and four examples (login-crud, license-client, license-server, component-demo). Vendor-only material included; **do not deploy the full archive to customers**.
-- PHP_Helper-1.0.0-rc.1-runtime.zip — all 10 runtime helpers, CSS/JS, reference docs and customer examples; no issuer, generator, license registry, vendor database schema or vendor environment template; no developer test runners or CLI setup. 
-- PHP_Helper-1.0.0-rc.1-license-vendor.zip — isolated vendor license generator and validation server; includes EnvHelper and required vendor files, documentation. Not for customer servers.
-- SHA256SUMS.txt — hashes of the packaged ZIP files.
-
-All packages preserve PHP_Helper/ root and relative paths. Build tooling is for maintainers only, not required on a customer's host.
+All distribution ZIPs exclude .py, .pyc, .pyo, .pyw (case insensitive) and __pycache__ entries. Build and test tooling stays in Git source, not deployment ZIPs. The build validates ZIP members, required files and checksums before artifact upload. Git export-ignore rules also exclude Python files from Git archive exports. For deployment always use the custom named runtime asset, not a repository clone or source snapshot. RC.1 was published before this policy, remains a historical release and is not a Python-free distribution.
 
 ## Installation
-
-PHP 8.2+; choose the relevant PDO driver, sessions, OpenSSL/outbound HTTPS for LicenseHelper, and modern browser with HTTPS internet access to the official pinned jQuery 4.1.0 full-build CDN for ComponentHelper. Server code requires no Composer, Node, PowerShell, SSH or mandatory OS environment variables.
-
-1. Extract the appropriate package outside document root.
-2. In your app, require PHP_Helper/helper.php once.
-3. Store private .env and license.lic outside public. For frontend components, copy ComponentHelper/assets CSS/JS to public assets and load jQuery CDN first.
-4. For login CRUD, follow examples/login-crud/README.md: create MySQL database via panel/phpMyAdmin, import schema, edit .env, create admin from setup.php and obtain a registered license from vendor. The license server is a separate deployment.
-5. For an independent UI sample, open the component demo with its public/ directory mapped as document root. For the vendor, configure database and secrets privately and serve only license-server/public.
-
-Never include real .env, license tokens, private keys or logs in an archive. Set restrictive file permissions and do not expose source, setup tokens or vendor admin endpoints. License check happens once per successful login; cached status and expiration guard business requests. A revoked/renewed token is recognized at next login. Browser generator is vendor-only.
+PHP 8.2+, relevant PDO driver, sessions, OpenSSL/outbound HTTPS for LicenseHelper, iconv/zlib for PdfHelper and internet access to official pinned jQuery 4.1.0 for ComponentHelper. Extract runtime outside document root, require PHP_Helper/helper.php, keep .env and license.lic private. Map only example/app public/ directories. No mandatory Composer, Python, Node, SSH, CLI or OS environment settings. Vendor package deploy separately.
 
 ## Verification and limits
-
-Fresh local execution on PHP 8.4.24: Utilities 62, Env 40, License 27, Component PHP 23, Session HTTP 11, License HTTPS fixture 4 = 167 passed with test files matching the base Git snapshot. Local Log/Session CLI test variants passed 18 and 46 respectively, but their hashes differ from GitHub's test files; these counts are not included in the 167. The GitHub workflow should run the exact checked-out tests. Earlier QueryHelper V2 regression reports are historical, not fresh integration evidence. No PDO drivers or direct GitHub/CDN access in the local execution environment.
-
-The release gate is intended to lint PHP, run all checked-out module suites, test QueryHelper with SQLite and MySQL fixtures, verify CDN SRI and jQuery version, run Chromium component tests, and build separated packages. A passing gate is not a certification of production security. Full customer login CRUD against real license server, vendor generator deployment, shared-hosting behavior, PostgreSQL/MariaDB/SQL Server, browser variants and banking audit remain outside this gate. Do not assume any of these passed.
-
-jQuery 4.1.0 reference: https://blog.jquery.com/2026/11/17/jquery-4-1-0-and-3-8-0-released-passing-the-torch/
-
-See docs/ per helper and the historical reports for more detail.
+Previous 10-helper RC.1 CI passed (run 48027799034). CSV/PDF regression and hub tests passed on PHP 8.2/8.4 (run 48033036278): 35 CSV and 19 PDF checks per version. RC.2 package verification is separate from full application audit. Codex independent audit is pending; LicenseHelper audit deferred by user, not removed from runtime. No production certification, full shared-hosting or real license deployment verification. Do not publish RC.2 before review. Developer regression scripts (including Python) can be run from a Git checkout only.

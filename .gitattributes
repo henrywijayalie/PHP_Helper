@@ -1,0 +1,7 @@
+# Exclude Python developer tooling from Git export archives at every directory level.
+*.[pP][yY] export-ignore
+*.[pP][yY][cC] export-ignore
+*.[pP][yY][oO] export-ignore
+*.[pP][yY][wW] export-ignore
+__pycache__ export-ignore
+**/__pycache__/** export-ignore

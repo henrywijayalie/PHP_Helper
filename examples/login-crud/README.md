@@ -76,7 +76,7 @@ Setelah berhasil, browser diarahkan ke login. Buka login.php, masuk dengan akun 
 
 ### Opsional: development tooling
 
-Jika tersedia, developer dapat menjalankan PHP built-in server dari root repository: php -S 127.0.0.1:8080 -t examples/login-crud/public. CLI create-admin.php dan wrapper create-admin.py tetap tersedia sebagai alternatif installer pertama, memakai lock database yang sama. Semua perintah ini opsional, bukan persyaratan instalasi atau runtime.
+Jika tersedia, developer dapat menjalankan PHP built-in server dari root repository: php -S 127.0.0.1:8080 -t examples/login-crud/public. Pada checkout repository developer, CLI create-admin.php dan wrapper create-admin.py tersedia sebagai alternatif installer pertama, memakai lock database yang sama. File Python tidak disertakan dalam ZIP release; gunakan setup.php di browser. Semua perintah ini opsional, bukan persyaratan instalasi atau runtime.
 
 ## License validation
 

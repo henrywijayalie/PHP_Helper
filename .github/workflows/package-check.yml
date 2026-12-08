@@ -1,0 +1,49 @@
+name: Release package verification
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build candidate archives
+        run: python tools/build_release.py
+      - name: Verify all three ZIPs independently
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import hashlib, zipfile
+          version = Path('VERSION').read_text().strip()
+          labels = ['full', 'runtime', 'license-vendor']
+          expected = {f'PHP_Helper-{version}-{label}.zip' for label in labels}
+          assert {p.name for p in Path('dist').glob('*.zip')} == expected
+          for label in labels:
+              p = Path('dist') / f'PHP_Helper-{version}-{label}.zip'
+              with zipfile.ZipFile(p) as z:
+                  names = z.namelist()
+                  assert z.testzip() is None
+                  assert not any(PurePosixPath(n).suffix.lower() in {'.py','.pyc','.pyo','.pyw'} or '__pycache__' in n.lower().split('/') for n in names)
+                  if label != 'license-vendor':
+                      for required in ('helper.php','CsvHelper/CsvHelper.php','PdfHelper/PdfHelper.php','PdfHelper/vendor/fpdf/fpdf.php','PdfHelper/vendor/fpdf/font/helvetica.json','PdfHelper/vendor/fpdf/license.txt'):
+                          assert 'PHP_Helper/' + required in names, required
+                  if label == 'runtime':
+                      assert not any('/examples/license-server/' in n for n in names)
+                  print(f'PASS {p.name}: {len(names)} entries, 0 Python files')
+          for line in Path('dist/SHA256SUMS.txt').read_text().splitlines():
+              digest, name = line.split('  ',1)
+              assert hashlib.sha256((Path('dist')/name).read_bytes()).hexdigest() == digest
+          print('PASS SHA256 checksums')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PHP_Helper-release-candidate-no-python
+          path: dist/*

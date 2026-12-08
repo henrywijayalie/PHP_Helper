@@ -1,7 +1,7 @@
 name: PHP Helper release candidate
 on:
   push:
-    branches: ['release/v1.0.0-rc.1']
+    branches: ['release/v1.0.0-rc.2']
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +35,7 @@ jobs:
       - uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php }}
-          extensions: pdo_sqlite, pdo_mysql, openssl
+          extensions: pdo_sqlite, pdo_mysql, openssl, iconv, zlib
           coverage: none
       - uses: actions/setup-python@v5
         with:
@@ -51,6 +51,8 @@ jobs:
           php SessionHelper/SessionHelperTest.php
           php LicenseHelper/LicenseHelperTest.php
           php ComponentHelper/ComponentHelperTest.php
+          php CsvHelper/CsvHelperTest.php
+          php PdfHelper/PdfHelperTest.php
           python SessionHelper/SessionHelperHttpTest.py
           python LicenseHelper/LicenseHelperHttpsTest.py
       - name: QueryHelper database regression (isolated fixture)
@@ -68,7 +70,7 @@ jobs:
   publish:
     needs: verify
     runs-on: ubuntu-latest
-    if: github.ref == 'refs/heads/release/v1.0.0-rc.1'
+    if: github.ref == 'refs/heads/release/v1.0.0-rc.2'
     permissions:
       contents: write
     steps:
@@ -80,15 +82,25 @@ jobs:
         run: python tools/build_release.py
       - uses: actions/upload-artifact@v4
         with:
-          name: PHP_Helper-1.0.0-rc.1
+          name: PHP_Helper-1.0.0-rc.2
           path: dist/*
+      - name: Reject Python files in distribution ZIPs
+        run: |
+          python - <<'PY'
+          from pathlib import Path, PurePosixPath
+          import zipfile
+          for p in Path('dist').glob('*.zip'):
+              with zipfile.ZipFile(p) as z:
+                  assert z.testzip() is None
+                  assert not any(PurePosixPath(n).suffix.lower() in {'.py','.pyc','.pyo','.pyw'} or '__pycache__' in n.lower().split('/') for n in z.namelist()), p
+          PY
       - name: Publish immutable prerelease
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if gh release view v1.0.0-rc.1 >/dev/null 2>&1; then
+          if gh release view v1.0.0-rc.2 >/dev/null 2>&1; then
             echo 'Release already exists; refusing to replace artifacts.'
             exit 1
           fi
-          gh release create v1.0.0-rc.1 dist/* --target "$GITHUB_SHA" --prerelease --title 'PHP_Helper v1.0.0-rc.1' --notes-file RELEASE.md
+          gh release create v1.0.0-rc.2 dist/* --target "$GITHUB_SHA" --prerelease --title 'PHP_Helper v1.0.0-rc.2' --notes-file RELEASE.md

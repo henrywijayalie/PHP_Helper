@@ -12,3 +12,5 @@ For a different physical document root, adjust the require_once path in index.ph
 The developer test uses PHP CLI and optional Python Playwright/Chromium. Browser test downloads the same pinned CDN script, verifies its SHA-256 SRI and version, and executes generated HTML with local component assets. The CDN must be reachable. The previous 21 passing browser checks used jQuery 3.6.1; the 4.1.0 run is pending. These tools are not installation or runtime requirements.
 
 [Full API documentation](../../docs/ComponentHelper.md)
+
+Python browser test runner is available in the developer checkout only, not the distribution ZIP.

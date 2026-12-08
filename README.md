@@ -1,6 +1,6 @@
 # PHP Helper
 
-**Integrated release candidate 1.0.0-rc.1** — [release notes, installation and package details](RELEASE.md). Full source is for maintainers; deploy the customer runtime package rather than the vendor license generator to customer servers. Production banking approval and full deployment integration tests remain pending.
+**Integrated release candidate 1.0.0-rc.2 (prepared, not yet published)** — [release notes, installation and package details](RELEASE.md). All named distribution ZIPs for RC.2 and later exclude Python files and caches. Python test/build tools are available only in the developer checkout. Full source is for maintainers; deploy the customer runtime package rather than the vendor license generator to customer servers. Production banking approval and full deployment integration tests remain pending.
 
 Koleksi helper modular PHP native, minimum PHP 8.2. Tanpa Composer, framework, ORM, atau dependency pihak ketiga. QueryHelper memerlukan PDO dan driver database yang dipilih aplikasi saat koneksi digunakan.
 
@@ -178,11 +178,11 @@ Tidak ada pembacaan atau modifikasi environment OS oleh EnvHelper. .env aktual d
 
 ## CSV
 
-[CsvHelper](docs/CsvHelper.md) menyediakan export streaming dan import CSV native. [Demo](examples/csv-demo/public/index.php). Pengembangan setelah release 1.0.0-rc.1, belum termasuk ZIP RC.
+[CsvHelper](docs/CsvHelper.md) menyediakan export streaming dan import CSV native. [Demo](examples/csv-demo/public/index.php). Included in the prepared RC.2 packages; not in historical RC.1.
 
 ## PDF
 
-[PdfHelper](docs/PdfHelper.md) creates reports with tables, pagination and local images. [Demo](examples/pdf-demo/public/index.php). No Composer; bundled FPDF license retained. Development after RC, not part of the published release.
+[PdfHelper](docs/PdfHelper.md) creates reports with tables, pagination and local images. [Demo](examples/pdf-demo/public/index.php). No Composer; bundled FPDF license retained. Included in the prepared RC.2 packages; not in historical RC.1.
 
 ## Dokumen teknis
 
